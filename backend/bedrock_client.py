@@ -156,6 +156,7 @@ class PeerQuestBedrockClient:
             (values.get("OPENROUTER_MODEL_ID") or "").strip()
             or DEFAULT_OPENROUTER_MODEL
         )
+        self.openrouter_model_id = self._openrouter_model
         self.openrouter_configured = bool(self._openrouter_key and self._openrouter_model)
 
         if bedrock_runtime is not None:
@@ -394,7 +395,7 @@ class PeerQuestBedrockClient:
                 "required_conceded": False,
             }
         )
-        return self.generate_structured(
+        resp, ai_source, used_model = self.generate_structured(
             model_id=self.fast_model_id,
             system_prompt=system_prompt,
             user_prompt=user_prompt,
@@ -402,6 +403,14 @@ class PeerQuestBedrockClient:
             fallback_factory=fallback,
             demo_mode=demo_mode,
         )
+        enforced = resp.model_copy(
+            update={
+                "conceded": False,
+                "conviction_pct": conviction_pct,
+                "stance": "skeptical" if pin_correct else "confident",
+            }
+        )
+        return enforced, ai_source, used_model
 
     def generate_verifier_reaction(
         self,
@@ -496,7 +505,7 @@ class PeerQuestBedrockClient:
                 "required_conceded": False,
             }
         )
-        return self.generate_structured(
+        resp, ai_source, used_model = self.generate_structured(
             model_id=model_id,
             system_prompt=system_prompt,
             user_prompt=user_prompt,
@@ -504,6 +513,14 @@ class PeerQuestBedrockClient:
             fallback_factory=fallback,
             demo_mode=demo_mode,
         )
+        enforced = resp.model_copy(
+            update={
+                "conceded": False,
+                "conviction_pct": conviction_pct,
+                "stance": "defensive" if bug_confirmed else "confident",
+            }
+        )
+        return enforced, ai_source, used_model
 
     def generate_pushback_reaction(
         self,
@@ -570,7 +587,7 @@ class PeerQuestBedrockClient:
                 "required_conceded": action == "hold_firm",
             }
         )
-        return self.generate_structured(
+        resp, ai_source, used_model = self.generate_structured(
             model_id=self.primary_model_id,
             system_prompt=system_prompt,
             user_prompt=user_prompt,
@@ -578,6 +595,19 @@ class PeerQuestBedrockClient:
             fallback_factory=fallback,
             demo_mode=demo_mode,
         )
+        expected_stance = (
+            "convinced"
+            if action == "hold_firm"
+            else ("reinforced_bug" if action == "fold_to_peer" else "defensive")
+        )
+        enforced = resp.model_copy(
+            update={
+                "conceded": action == "hold_firm",
+                "conviction_pct": 0 if action == "hold_firm" else conviction_pct,
+                "stance": expected_stance,
+            }
+        )
+        return enforced, ai_source, used_model
 
     def generate_dream_blueprint(
         self,

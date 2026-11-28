@@ -1,8 +1,17 @@
 # Backend (`/backend`)
 
-Mohamed owns `/backend`.
+Mohamed owns `/backend`. Pingping maintains model prompts, verifier edge cases, and content tests.
 
-This folder holds the `Python` and `FastAPI` backend, the deterministic Code Verifier, the `Amazon Bedrock` agents, and `Amazon DynamoDB` storage.
+This folder holds the `Python` and `FastAPI` service, the deterministic Code Verifier, the three-tier AI client, and AWS storage adapters.
+
+## Components
+
+- `main.py`: `FastAPI` application, CORS setup, gameplay loop endpoints, learner progress and reset endpoints, and S3 note endpoints.
+- `schemas.py`: `Pydantic v2` request, response, and strict structured-output schemas.
+- `verifier.py`: Deterministic Python sandbox and step-budget guardrail for `binary_search`, `insertion_sort`, and `binary_search_first_occurrence`.
+- `bedrock_client.py`: Three-tier model client (`Amazon Bedrock` Nova Lite and Nova Pro -> `OpenRouter` `openai/gpt-4o-mini` backup -> deterministic `demo_fallback`) with schema-guided JSON repair retries.
+- `storage.py`: Single-table `Amazon DynamoDB` and `Amazon S3` store (`PeerQuestStore`) with automatic in-memory fallback.
+- `setup_aws.py` and `verify_aws.py`: Idempotent `team11` resource setup and live AWS check scripts.
 
 ## AWS Rules (`team11`)
 
@@ -11,11 +20,30 @@ This folder holds the `Python` and `FastAPI` backend, the deterministic Code Ver
 - Use `eu.` inference profiles only for `Amazon Bedrock` calls.
 - Never commit `.env` or any secret key to Git.
 
-## Setup and Check
+## Setup and Run
 
 1. Copy `backend/.env.example` to `backend/.env`.
 2. Paste your `AWS_ACCESS_KEY_ID` value and `AWS_SECRET_ACCESS_KEY` value into `backend/.env`.
-3. Run the verification script:
+3. Paste your `OPENROUTER_API_KEY` value into `backend/.env` if you want the live `OpenRouter` backup active.
+4. Create the `DynamoDB` table and `S3` bucket if absent:
+   ```powershell
+   backend\.venv\Scripts\python.exe backend\setup_aws.py
+   ```
+5. Verify AWS credentials and `Amazon Bedrock` models:
    ```powershell
    backend\.venv\Scripts\python.exe backend\verify_aws.py
    ```
+6. Start the local API server on port `8000`:
+   ```powershell
+   backend\.venv\Scripts\python.exe -m uvicorn backend.main:app --reload --port 8000
+   ```
+
+## Automated Tests
+
+Run all three test suites from the repository root:
+
+```powershell
+backend\.venv\Scripts\python.exe backend\test_core.py
+backend\.venv\Scripts\python.exe backend\test_storage.py
+backend\.venv\Scripts\python.exe backend\test_content_and_prompts.py
+```

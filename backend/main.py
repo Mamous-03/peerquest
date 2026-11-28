@@ -6,6 +6,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 from typing import Any, Optional
 import uuid
 
@@ -26,6 +27,7 @@ from backend.schemas import (
     HintStepSchema,
     LearnerProfileSummarySchema,
     LearnerProgressResponse,
+    NoteDeleteResponse,
     NoteUploadRequest,
     NoteUploadResponse,
     NotesListResponse,
@@ -111,7 +113,12 @@ SESSIONS: dict[str, SessionRecord] = {}
 
 def _build_cors_origins() -> list[str]:
     """Build allowed CORS origins from local defaults and optional CORS_ORIGINS."""
-    origins = ["http://localhost:3000", "http://127.0.0.1:3000"]
+    origins = [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ]
     raw_candidates: list[str] = [os.environ.get("CORS_ORIGINS", "")]
     if ENV_PATH.exists():
         env_vals = dotenv_values(ENV_PATH)
@@ -303,6 +310,18 @@ app.add_middleware(
 )
 
 
+@app.get("/", tags=["System"])
+def root_info() -> dict[str, str]:
+    """Return basic service pointers for browser checks."""
+    return {
+        "service": "peerquest-backend",
+        "status": "ok",
+        "health": "/health",
+        "docs": "/docs",
+        "chapters": "/chapters",
+    }
+
+
 @app.get("/health", response_model=HealthResponse, tags=["System"])
 def health_check() -> HealthResponse:
     """Return service status, region, verified Nova models, and team11 storage status."""
@@ -319,6 +338,9 @@ def health_check() -> HealthResponse:
         active_sessions=len(SESSIONS),
         storage_mode=STORE.storage_mode,
         s3_ready=STORE.s3_ready,
+        llm_provider=BEDROCK_CLIENT.provider,  # type: ignore[arg-type]
+        openrouter_configured=BEDROCK_CLIENT.openrouter_configured,
+        openrouter_model=BEDROCK_CLIENT.openrouter_model_id,
     )
 
 
@@ -639,9 +661,13 @@ def run_verifier(req: VerifyRequest) -> VerifyResponse:
     if not concede_allowed:
         state.conviction_pct = max(state.conviction_pct, 80)
         state.signals.verifier_proof = SignalItemSchema(
-            status="Not Broken",
+            status="Budget Exceeded" if verifier_result.budget_exceeded else "Not Broken",
             tone="warn",
-            note=f"Passed buggy code ({verifier_result.actual_text})",
+            note=(
+                f"Step budget ({verifier_result.step_budget}) exceeded"
+                if verifier_result.budget_exceeded
+                else f"Passed buggy code ({verifier_result.actual_text})"
+            ),
         )
         peer_response, ai_source, model_id = BEDROCK_CLIENT.generate_verifier_reaction(
             chapter_title=chapter["title"],
@@ -1266,4 +1292,28 @@ def list_learner_notes(learner_id: str) -> NotesListResponse:
         s3_bucket=STORE.s3_bucket,
         total_notes=len(notes),
         notes=notes,
+    )
+
+
+@app.delete(
+    "/notes/{learner_id}/{note_id}",
+    response_model=NoteDeleteResponse,
+    tags=["Notes"],
+)
+def delete_learner_note(learner_id: str, note_id: str) -> NoteDeleteResponse:
+    """Delete a saved GAD lecture note from S3 (or in-memory fallback)."""
+    profile = _resolve_profile(learner_id)
+    clean_note_id = note_id.strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", clean_note_id):
+        raise HTTPException(
+            status_code=422,
+            detail="note_id must contain 1 to 80 alphanumeric, hyphen, or underscore characters.",
+        )
+    canonical_id = profile["learner_id"]
+    deleted = STORE.delete_lecture_note(canonical_id, clean_note_id)
+    return NoteDeleteResponse(
+        learner_id=canonical_id,
+        note_id=clean_note_id,
+        deleted=deleted,
+        storage_backend="s3" if STORE.s3_ready else "memory",
     )

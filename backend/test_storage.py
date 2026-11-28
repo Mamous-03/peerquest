@@ -183,10 +183,22 @@ def test_memory_api_persistence_and_reset() -> None:
 
     try:
         with _run_test_server() as base_url:
-            st, _, health = _http_request(base_url, "GET", "/health")
+            st_root, _, root_info = _http_request(base_url, "GET", "/")
+            _assert(st_root == 200 and root_info["service"] == "peerquest-backend", "GET / failed")
+
+            st, resp_headers, health = _http_request(
+                base_url, "GET", "/health", origin="http://localhost:5173"
+            )
             _assert(st == 200, f"/health failed: {st}")
+            _assert(
+                resp_headers.get("access-control-allow-origin") == "http://localhost:5173",
+                f"Expected Vite localhost:5173 CORS header, got {resp_headers}",
+            )
             _assert(health["storage_mode"] == "memory", f"Expected memory mode, got {health['storage_mode']}")
             _assert(health["s3_ready"] is False, "Expected s3_ready=False in memory mode")
+            _assert(health["llm_provider"] in ("bedrock", "openrouter"), "Missing llm_provider in /health")
+            _assert("openrouter_configured" in health, "Missing openrouter_configured in /health")
+            _assert(bool(health["openrouter_model"]), "Missing openrouter_model in /health")
 
             # 1. Start student_a Path A session
             st_start, _, start_a = _http_request(
@@ -412,6 +424,21 @@ def test_memory_api_persistence_and_reset() -> None:
                 payload={"learner_id": "unknown_student", "title": "Title", "content": "Valid content."},
             )
             _assert(st_404_note == 404, f"Expected 404 for unknown learner, got {st_404_note}")
+
+            st_del, _, del_note = _http_request(
+                base_url, "DELETE", f"/notes/student_a/{up_note['note_id']}"
+            )
+            _assert(st_del == 200 and del_note["deleted"] is True, "Delete note failed")
+            _assert(del_note["storage_backend"] == "memory", "Expected memory delete backend")
+
+            st_list_after, _, notes_after = _http_request(base_url, "GET", "/notes/student_a")
+            _assert(st_list_after == 200 and notes_after["total_notes"] == 0, "Deleted note still listed")
+
+            st_bad_del, _, _ = _http_request(base_url, "DELETE", "/notes/student_a/bad.id")
+            _assert(st_bad_del == 422, f"Expected 422 for invalid note_id, got {st_bad_del}")
+
+            st_404_del, _, _ = _http_request(base_url, "DELETE", "/notes/unknown_student/note-1")
+            _assert(st_404_del == 404, f"Expected 404 for unknown learner delete, got {st_404_del}")
 
         print("[PASS] Memory-mode persistence, reload, cross-session progress, reset, and notes")
     finally:

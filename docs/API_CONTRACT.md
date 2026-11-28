@@ -7,10 +7,12 @@ This document defines the HTTP API contract between `/backend` (`FastAPI`) and `
 - **Base URL:** `http://localhost:8000`
 - **Swagger UI:** `http://localhost:8000/docs`
 - **OpenAPI JSON:** `http://localhost:8000/openapi.json`
-- **Allowed CORS Origins:** `http://localhost:3000`, `http://127.0.0.1:3000` (plus optional comma-separated origins in `CORS_ORIGINS`)
+- **Allowed CORS Origins:** `http://localhost:3000`, `http://127.0.0.1:3000`, `http://localhost:5173`, `http://127.0.0.1:5173` (plus optional comma-separated origins in `CORS_ORIGINS`)
 - **AWS Region:** `eu-central-1`
 - **Bedrock Primary Model:** `eu.amazon.nova-pro-v1:0`
 - **Bedrock Fast Model:** `eu.amazon.nova-lite-v1:0`
+- **OpenRouter Backup Model (`LLM_PROVIDER=bedrock` default):** `openai/gpt-4o-mini`
+- **`ai_source` Values:** `"bedrock"`, `"openrouter"`, `"demo_fallback"`
 - **DynamoDB Table:** `team11-peerquest-memory`
 - **S3 Bucket:** `team11-peerquest-notes`
 - **Start Server Command (Windows PowerShell from repo root):**
@@ -48,9 +50,10 @@ Pass either `chapter_id` or `slug` into `POST /session/start`.
 
 ## Endpoints
 
-### 1. `GET /health`
+### 1. `GET /health` (and `GET /`)
 
-Returns service health, AWS region, verified Nova model IDs, and active session count.
+- `GET /` returns basic service links (`service`, `status`, `health`, `docs`, `chapters`) for quick browser checks.
+- `GET /health` returns service health, AWS region, verified Nova model IDs, OpenRouter failover status, storage status, and active session count.
 
 **Response `200 OK`:**
 
@@ -67,7 +70,10 @@ Returns service health, AWS region, verified Nova model IDs, and active session 
   "chapters_loaded": 3,
   "active_sessions": 0,
   "storage_mode": "dynamodb",
-  "s3_ready": true
+  "s3_ready": true,
+  "llm_provider": "bedrock",
+  "openrouter_configured": false,
+  "openrouter_model": "openai/gpt-4o-mini"
 }
 ```
 
@@ -82,7 +88,7 @@ Returns all public chapter definitions (omits the answer-key `bug_line`) and bot
 ```json
 {
   "schema_version": "peerquest.chapters.v1",
-  "course": "TUM · IN0007 Intro to Algorithms",
+  "course": "TUM CIT · Grundlagen: Algorithmen und Datenstrukturen (IN0007)",
   "chapters": [
     {
       "chapter_id": "chapter_1_binary_search",
@@ -119,8 +125,8 @@ Returns all public chapter definitions (omits the answer-key `bug_line`) and bot
         }
       ],
       "total_hints": 3,
-      "mission_brief": null,
-      "practical_example": null
+      "mission_brief": "Help Alex find why a number can go missing in a sorted list. Pin the line, show a test that fails, and explain why your fix stops.",
+      "practical_example": "A library app searches sorted book IDs. It must still check the ID when just one book is left in the search range."
     }
   ],
   "demo_profiles": [
@@ -438,15 +444,15 @@ Reveals the next rung on the 3-step Hint Ladder:
   "hint": {
     "step": 1,
     "kind": "narrow_lines",
-    "title": "Narrow the Suspicious Lines",
-    "text": "Inspect the loop setup and termination condition on lines 2–4."
+    "title": "Check the loop",
+    "text": "Read lines 2–4. When does the loop stop?"
   },
   "revealed_hints": [
     {
       "step": 1,
       "kind": "narrow_lines",
-      "title": "Narrow the Suspicious Lines",
-      "text": "Inspect the loop setup and termination condition on lines 2–4."
+      "title": "Check the loop",
+      "text": "Read lines 2–4. When does the loop stop?"
     }
   ],
   "hints_remaining": 2,
@@ -683,6 +689,38 @@ Lists saved GAD lecture notes newest-first for a learner from S3 (`team11-peerqu
   ]
 }
 ```
+
+---
+
+### 14. `DELETE /notes/{learner_id}/{note_id}`
+
+Deletes a saved GAD lecture note for a learner from S3 (`team11-peerquest-notes`) or in-memory fallback.
+
+**Response `200 OK`:**
+
+```json
+{
+  "learner_id": "student_a",
+  "note_id": "note-20261128T132000-a1b2c3",
+  "deleted": true,
+  "storage_backend": "s3"
+}
+```
+
+---
+
+## Frontend Dashboard Endpoint Map
+
+Use this mapping when connecting the `PeerQuest Learning Dashboard` UI to the live TUM `IN0007` backend:
+
+| Dashboard Area | Primary Endpoints | Fields to Render |
+| --- | --- | --- |
+| `My Journey` (Course Map) | `GET /chapters`, `GET /learner/{learner_id}/progress` | `course`, `chapters` (`title`, `mission_brief`, `practical_example`, `difficulty`), `unlocked_chapters`, `completed_chapters` |
+| `AI Peer` (Escape Desk) | `POST /session/start`, `POST /session/pin`, `POST /session/verify`, `POST /session/pushback`, `POST /session/hint`, `POST /session/dream`, `GET /session/{session_id}` | `code_lines`, `conviction_pct`, `signals`, `peer_response`, `verifier_result`, `pushback_options`, `blueprint` |
+| `Challenge Arena` | `GET /chapters`, `POST /session/verify` | Chapter `presets` and custom counterexample `trace` / `actual_text` / `expected_text` |
+| `Progress` (Monitor) | `GET /learner/{learner_id}/progress` | `current_mastery`, `mastery_delta`, `active_blind_spots`, `pushback_outcomes`, `recent_dreams` |
+| `Achievements` & Reset | `GET /learner/{learner_id}/progress`, `POST /learner/{learner_id}/reset` | `completed_chapters`, resolved blind spots, one-click demo reset |
+| `Lecture Notes` | `POST /notes/upload`, `GET /notes/{learner_id}`, `DELETE /notes/{learner_id}/{note_id}` | Saved S3 note list, upload form, delete button |
 
 ---
 

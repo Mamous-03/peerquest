@@ -283,6 +283,9 @@ class HealthResponse(BaseModel):
     active_sessions: int
     storage_mode: Literal["dynamodb", "memory"] = "memory"
     s3_ready: bool = False
+    llm_provider: Literal["bedrock", "openrouter"] = "bedrock"
+    openrouter_configured: bool = False
+    openrouter_model: str = "openai/gpt-4o-mini"
 
 
 class ChaptersResponse(BaseModel):
@@ -560,3 +563,14 @@ class NotesListResponse(BaseModel):
     s3_bucket: str = Field(min_length=1, max_length=120)
     total_notes: int = Field(ge=0)
     notes: list[NoteUploadResponse]
+
+
+class NoteDeleteResponse(BaseModel):
+    """Result of deleting a stored GAD lecture note."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    learner_id: str = Field(min_length=1, max_length=64)
+    note_id: str = Field(min_length=1, max_length=80)
+    deleted: bool
+    storage_backend: Literal["s3", "memory"]
