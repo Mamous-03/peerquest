@@ -8,20 +8,35 @@ import re
 
 from pypdf import PdfReader
 
-MAX_UPLOAD_BYTES = 5 * 1024 * 1024
-MAX_PDF_PAGES = 60
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+MAX_PDF_PAGES = 120
 ALLOWED_EXTENSIONS = {".pdf", ".txt", ".md"}
 
+_UMLAUT_MAP = {
+    "a": "ä",
+    "o": "ö",
+    "u": "ü",
+    "A": "Ä",
+    "O": "Ö",
+    "U": "Ü",
+}
 _CODE_LINE_RE = re.compile(
-    r"^\s*(?:def\s+|while\s+|for\s+|if\s+|elif\s+|else:|return\b|.*arr\[.*\]|.*(?:<=|>=))"
+    r"^\s*(?:def\s+|function\s+|while\s+|for\s+|if\s+|elif\s+|else:|falls\s+|sonst\b|return\b|.*(?:arr\[.*\]|locate\(|insert\(|remove\(|v\.left|v\.right|key\(|<=|>=|≤|≥))"
 )
-_COMPLEXITY_RE = re.compile(r"\bO\((?:1|log\s*n|n\s*log\s*n|n\^?2|n)\)", re.IGNORECASE)
+_COMPLEXITY_RE = re.compile(
+    r"(?<![A-Za-z0-9_])[OΘΩ]\((?:1|log\s*n|n\s*log\s*n|n\^?2|n)\)",
+    re.IGNORECASE,
+)
 _EXERCISE_RE = re.compile(
-    r"^\s*(?:exercise|task|problem|aufgabe|q\d+\b|\d+[.)]\s+)",
+    r"^\s*(?:(?:exercise|task|problem|aufgabe)\b|q\d+[.):]\s*|\d+[.)]\s+)",
+    re.IGNORECASE,
+)
+_STRATEGY_FALLBACK_RE = re.compile(
+    r"^\s*(?:strategie|definition:|lemma|korrektheit|beispiel:|einfachrotation|doppelrotation)",
     re.IGNORECASE,
 )
 _HEADING_RE = re.compile(
-    r"^(?:#{1,4}\s+.+|(?:slide|week|chapter|exercise|aufgabe|lecture|unit|part)\b.*)$",
+    r"^(?:#{1,4}\s+.+|(?:slide|week|chapter|exercise|aufgabe|lecture|unit|part|binäre|avl|\(a,\s*b\)|suchstrukturen|suchbäume)\b.*)$",
     re.IGNORECASE,
 )
 _STOPWORDS = {
@@ -32,14 +47,40 @@ _STOPWORDS = {
 }
 
 _TOPIC_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("Binary Search Boundaries", ("binary search", "left <= right", "left < right", "mid")),
+    ("Binary Search Boundaries", ("binary search", "binäre suche", "left <= right", "left < right", "mid")),
     ("Duplicate Boundary Invariants", ("first occurrence", "duplicate", "duplicates", "leftmost")),
-    ("Insertion Sort Index-0 Shifting", ("insertion sort", "j >= 0", "j > 0", "shift")),
-    ("Loop Invariants & Termination", ("loop invariant", "invariant", "termination", "terminate")),
-    ("Recursion & Base Cases", ("recursion", "recursive", "base case")),
+    ("Insertion Sort Index-0 Shifting", ("insertion sort", "einfügesortieren", "j >= 0", "j > 0", "shift")),
+    ("Binary Search Trees (locate / insert / remove)", ("binäre suchbäume", "binärer suchbaum", "suchbaum-regel", "suchbaum-invariante", "binary search tree", "bst", "locate(")),
+    ("AVL Trees & Rotations", ("avl-bäume", "avl-baum", "avl-bedingung", "höhendifferenz", "einfachrotation", "doppelrotation", "avl tree", "balance factor")),
+    ("(a, b)-Trees & Split Keys", ("(a, b)-baum", "(a, b)-bäume", "(2, 4)-baum", "split-schlüssel", "konkatenation", "aufspaltung", "b-tree")),
+    ("Binary Heaps & Heapsort", ("binäre heaps", "binären heap", "heapsort", "siftdown", "deletemin", "delmin", "priority queue", "prioritätswarteschlangen")),
+    ("Loop Invariants & Termination", ("loop invariant", "invariant", "invariante", "korrektheit", "termination", "terminate")),
+    ("Recursion & Base Cases", ("recursion", "recursive", "rekursion", "base case")),
     ("Divide & Conquer Sorting", ("merge sort", "quicksort", "divide and conquer")),
     ("Trees & Graph Traversal", ("graph", "bfs", "dfs", "tree", "traversal")),
 )
+
+
+def _normalize_pdf_text(text: str) -> str:
+    """Repair decomposed LaTeX Beamer umlauts emitted by pypdf (e.g., 'Bin¨are', 'Bl ¨atter')."""
+    text = re.sub(
+        r"(?<=[A-Za-z]) ¨([aou])",
+        lambda m: _UMLAUT_MAP[m.group(1)],
+        text,
+    )
+    text = re.sub(
+        r"¨([aouAOU])",
+        lambda m: _UMLAUT_MAP[m.group(1)],
+        text,
+    )
+    return (
+        text.replace("a\u0308", "ä")
+        .replace("o\u0308", "ö")
+        .replace("u\u0308", "ü")
+        .replace("A\u0308", "Ä")
+        .replace("O\u0308", "Ö")
+        .replace("U\u0308", "Ü")
+    )
 
 
 @dataclass
@@ -119,6 +160,7 @@ def extract_document_text(filename: str, raw_bytes: bytes) -> ParsedDocument:
         page_count = max(1, len(sections))
 
     normalized = "\n".join(line.rstrip() for line in combined.splitlines()).strip()
+    normalized = _normalize_pdf_text(normalized)
     if len(normalized) < 15:
         raise ValueError(
             f"File '{safe_name}' contained fewer than 15 readable text characters."
@@ -150,19 +192,33 @@ def extract_course_signals(
     slide_count: int = 1,
 ) -> ExtractedCourseSignals:
     """Extract deterministic topics, code lines, complexity terms, and matched verifier algorithm."""
-    combined = f"{slides_text}\n\n{sheet_text}".strip()
+    combined = _normalize_pdf_text(f"{slides_text}\n\n{sheet_text}".strip())
     lowered = combined.lower()
 
     code_snippets: list[str] = []
     exercise_prompts: list[str] = []
+    strategy_prompts: list[str] = []
     for raw_line in combined.splitlines():
         stripped = raw_line.strip()
         if not stripped:
             continue
-        if _EXERCISE_RE.match(stripped) and stripped not in exercise_prompts:
+        if (
+            _EXERCISE_RE.match(stripped)
+            and len(stripped) >= 12
+            and stripped not in exercise_prompts
+        ):
             exercise_prompts.append(stripped[:160])
         elif _CODE_LINE_RE.match(stripped) and stripped not in code_snippets:
             code_snippets.append(stripped[:140])
+        elif (
+            _STRATEGY_FALLBACK_RE.match(stripped)
+            and len(stripped) >= 12
+            and stripped not in strategy_prompts
+        ):
+            strategy_prompts.append(stripped[:160])
+
+    if not exercise_prompts and strategy_prompts:
+        exercise_prompts = strategy_prompts[:5]
 
     complexity_terms: list[str] = []
     for match in _COMPLEXITY_RE.findall(combined):
@@ -179,16 +235,36 @@ def extract_course_signals(
         topics = _fallback_topics(combined, _extract_headings(combined))
 
     insertion_hits = sum(
-        lowered.count(kw) for kw in ("insertion sort", "j >= 0", "j > 0", "shift")
+        lowered.count(kw)
+        for kw in ("insertion sort", "einfügesortieren", "j >= 0", "j > 0", "shift")
     )
     binary_hits = sum(
-        lowered.count(kw) for kw in ("binary search", "left <= right", "left < right", "mid")
+        lowered.count(kw)
+        for kw in ("binary search", "binäre suche", "left <= right", "left < right", "mid")
     )
     dup_hits = sum(
         lowered.count(kw) for kw in ("first occurrence", "duplicate", "duplicates", "leftmost")
     )
+    bst_hits = sum(
+        lowered.count(kw)
+        for kw in (
+            "suchbaum",
+            "suchbäume",
+            "binary search tree",
+            "avl-baum",
+            "avl-bäume",
+            "(a, b)-baum",
+            "locate(",
+            "v.left",
+            "v.right",
+            "suchbaum-regel",
+            "splitter key",
+        )
+    )
 
-    if insertion_hits > binary_hits and insertion_hits > 0:
+    if bst_hits > 0 and bst_hits >= max(insertion_hits, binary_hits):
+        matched_algorithm = "bst_locate"
+    elif insertion_hits > binary_hits and insertion_hits > 0:
         matched_algorithm = "insertion_sort"
     elif dup_hits > 0:
         matched_algorithm = "binary_search_first_occurrence"
