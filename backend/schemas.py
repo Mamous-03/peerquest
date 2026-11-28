@@ -343,7 +343,7 @@ class PinResponse(BaseModel):
     diagnosis_quality: Literal["sharp", "vague", "wrong_line"]
     concept_tool_matched: bool
     peer_response: PeerResponseSchema
-    ai_source: Literal["bedrock", "demo_fallback"]
+    ai_source: Literal["bedrock", "openrouter", "demo_fallback"]
     model_id: str
     step_log: StepLogEntry
 
@@ -371,7 +371,7 @@ class VerifyResponse(BaseModel):
     pushback_excuse: Optional[str] = None
     pushback_options: list[PushbackOptionSchema] = Field(default_factory=list)
     peer_response: PeerResponseSchema
-    ai_source: Literal["bedrock", "demo_fallback"]
+    ai_source: Literal["bedrock", "openrouter", "demo_fallback"]
     model_id: str
     step_log: StepLogEntry
 
@@ -399,7 +399,7 @@ class PushbackResponse(BaseModel):
     blind_spot_logged: Optional[str] = None
     recheck_result: Optional[VerifierResultSchema] = None
     peer_response: PeerResponseSchema
-    ai_source: Literal["bedrock", "demo_fallback"]
+    ai_source: Literal["bedrock", "openrouter", "demo_fallback"]
     model_id: str
     step_log: StepLogEntry
 
@@ -444,7 +444,7 @@ class DreamResponse(BaseModel):
     retained_log_count: int
     blueprint: DreamBlueprintSchema
     unlocked_chapter: PublicChapterSchema
-    ai_source: Literal["bedrock", "demo_fallback"]
+    ai_source: Literal["bedrock", "openrouter", "demo_fallback"]
     model_id: str
     step_log: StepLogEntry
 
@@ -479,7 +479,7 @@ class DreamHistoryItemSchema(BaseModel):
     raw_log_count: int = Field(ge=0)
     pruned_log_count: int = Field(ge=0)
     retained_log_count: int = Field(ge=0)
-    ai_source: Literal["bedrock", "demo_fallback"]
+    ai_source: Literal["bedrock", "openrouter", "demo_fallback"]
     model_id: str = Field(min_length=1, max_length=120)
     blueprint: DreamBlueprintSchema
 
