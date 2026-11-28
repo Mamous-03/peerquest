@@ -7,10 +7,14 @@ This document defines the HTTP API contract between `/backend` (`FastAPI`) and `
 - **Base URL:** `http://localhost:8000`
 - **Swagger UI:** `http://localhost:8000/docs`
 - **OpenAPI JSON:** `http://localhost:8000/openapi.json`
-- **Allowed CORS Origins:** `http://localhost:3000`, `http://127.0.0.1:3000`
+- **Allowed CORS Origins:** `http://localhost:3000`, `http://127.0.0.1:3000`, `http://localhost:5173`, `http://127.0.0.1:5173` (plus optional comma-separated origins in `CORS_ORIGINS`)
 - **AWS Region:** `eu-central-1`
 - **Bedrock Primary Model:** `eu.amazon.nova-pro-v1:0`
 - **Bedrock Fast Model:** `eu.amazon.nova-lite-v1:0`
+- **OpenRouter Backup Model (`LLM_PROVIDER=bedrock` default):** `openai/gpt-4o-mini`
+- **`ai_source` Values:** `"bedrock"`, `"openrouter"`, `"demo_fallback"`
+- **DynamoDB Table:** `team11-peerquest-memory`
+- **S3 Bucket:** `team11-peerquest-notes`
 - **Start Server Command (Windows PowerShell from repo root):**
 
 ```powershell
@@ -46,9 +50,10 @@ Pass either `chapter_id` or `slug` into `POST /session/start`.
 
 ## Endpoints
 
-### 1. `GET /health`
+### 1. `GET /health` (and `GET /`)
 
-Returns service health, AWS region, verified Nova model IDs, and active session count.
+- `GET /` returns basic service links (`service`, `status`, `health`, `docs`, `chapters`) for quick browser checks.
+- `GET /health` returns service health, AWS region, verified Nova model IDs, OpenRouter failover status, storage status, and active session count.
 
 **Response `200 OK`:**
 
@@ -63,7 +68,12 @@ Returns service health, AWS region, verified Nova model IDs, and active session 
   "s3_bucket": "team11-peerquest-notes",
   "bedrock_configured": true,
   "chapters_loaded": 3,
-  "active_sessions": 0
+  "active_sessions": 0,
+  "storage_mode": "dynamodb",
+  "s3_ready": true,
+  "llm_provider": "bedrock",
+  "openrouter_configured": false,
+  "openrouter_model": "openai/gpt-4o-mini"
 }
 ```
 
@@ -78,7 +88,7 @@ Returns all public chapter definitions (omits the answer-key `bug_line`) and bot
 ```json
 {
   "schema_version": "peerquest.chapters.v1",
-  "course": "TUM · IN0007 Intro to Algorithms",
+  "course": "TUM CIT · Grundlagen: Algorithmen und Datenstrukturen (IN0007)",
   "chapters": [
     {
       "chapter_id": "chapter_1_binary_search",
@@ -114,7 +124,13 @@ Returns all public chapter definitions (omits the answer-key `bug_line`) and bot
           "expected_to_break": false
         }
       ],
-      "total_hints": 3
+      "total_hints": 3,
+      "mission_brief": "Help Alex find why a number can go missing in a sorted list. Pin the line, show a test that fails, and explain why your fix stops.",
+      "practical_example": "A library app searches sorted book IDs. It must still check the ID when just one book is left in the search range.",
+      "week_number": 1,
+      "week_title": "Week 1: Escape the Glitch Vault",
+      "mission_number": 3,
+      "lecture_material": null
     }
   ],
   "demo_profiles": [
@@ -154,7 +170,7 @@ Returns all public chapter definitions (omits the answer-key `bug_line`) and bot
 
 ### 3. `POST /session/start`
 
-Starts a Chapter 1 or Chapter 2 Escape Desk session.
+Starts a Chapter 1 or Chapter 2 Escape Desk session. Loads persisted `mastery` and `active_blind_spots` when stored, or falls back to `initial_mastery` for fresh learners.
 
 **Request Body:**
 
@@ -243,6 +259,7 @@ Drops a Red Pin on a 1-indexed line with a Concept Tool tag and student explanat
 - `demo_mode` (optional, default `false`): Set `true` to skip Bedrock calls and use fast deterministic responses.
 - Wrong line keeps `conviction_pct = 90` and increments `false_positives`.
 - Right line sets `pin_verified = true`, `step_stage = 3`, and lowers `conviction_pct` to `80`.
+- `diagnosis_quality` is `"sharp"` when `concept_tool` matches, a chapter diagnosis keyword appears, and `len(reason.strip()) >= 15`.
 
 **Response `200 OK`:**
 
@@ -431,15 +448,15 @@ Reveals the next rung on the 3-step Hint Ladder:
   "hint": {
     "step": 1,
     "kind": "narrow_lines",
-    "title": "Narrow the Suspicious Lines",
-    "text": "Inspect the loop setup and termination condition on lines 2–4."
+    "title": "Check the loop",
+    "text": "Read lines 2–4. When does the loop stop?"
   },
   "revealed_hints": [
     {
       "step": 1,
       "kind": "narrow_lines",
-      "title": "Narrow the Suspicious Lines",
-      "text": "Inspect the loop setup and termination condition on lines 2–4."
+      "title": "Check the loop",
+      "text": "Read lines 2–4. When does the loop stop?"
     }
   ],
   "hints_remaining": 2,
@@ -511,6 +528,12 @@ Path routing:
     "recommended_focus": "Transfer boundary discipline to index-0 shifting in Insertion Sort Gate."
   },
   "unlocked_chapter": { "...": "PublicChapterSchema for Chapter 2A or 2B" },
+  "cross_mission_mistakes": [
+    "Mission 1 Trace Step 1: expected left=0, right=3, mid=1, action=go_right (got action=go_left).",
+    "Mission 2 Patch: Strict < skips single-element intervals (actual=-1, expected=0).",
+    "Mission 3 Teach Alex: false-positive pin on valid line 5 (Logic / Comparison)."
+  ],
+  "monster_distance": 87,
   "ai_source": "bedrock",
   "model_id": "eu.amazon.nova-pro-v1:0",
   "step_log": { "...": "StepLogEntry" }
@@ -521,7 +544,403 @@ Path routing:
 
 ### 9. `GET /session/{session_id}`
 
-Returns the current session state, chapter payload, learner summary, and full list of `StepLogEntry` audit records.
+Returns the current session state, chapter payload, learner summary, and full list of `StepLogEntry` audit records. Automatically reloads persisted sessions from DynamoDB after a server restart.
+
+---
+
+### 10. `GET /learner/{learner_id}/progress`
+
+Cross-session Performance Monitor returning persisted mastery levels, delta vs. `initial_mastery`, unlocked/completed chapters, active blind spots, session metrics, and recent Dreamer blueprints.
+
+**Response `200 OK`:**
+
+```json
+{
+  "learner": { "...": "LearnerProfileSummarySchema" },
+  "storage_mode": "dynamodb",
+  "current_mastery": {
+    "Binary Search Boundaries": 82,
+    "Insertion Sort Edge Cases": 48,
+    "Loop Invariant Discipline": 46,
+    "Loop Termination Proofs": 66,
+    "Pushback Resistance": 90
+  },
+  "initial_mastery": {
+    "Binary Search Boundaries": 54,
+    "Insertion Sort Edge Cases": 48,
+    "Loop Invariant Discipline": 46,
+    "Loop Termination Proofs": 42,
+    "Pushback Resistance": 58
+  },
+  "mastery_delta": {
+    "Binary Search Boundaries": 28,
+    "Insertion Sort Edge Cases": 0,
+    "Loop Invariant Discipline": 0,
+    "Loop Termination Proofs": 24,
+    "Pushback Resistance": 32
+  },
+  "unlocked_chapters": [
+    "chapter_1_binary_search",
+    "chapter_2a_insertion_sort"
+  ],
+  "completed_chapters": [
+    "chapter_1_binary_search"
+  ],
+  "active_blind_spots": [],
+  "sessions_completed": 1,
+  "total_false_positives": 0,
+  "total_hints_used": 1,
+  "pushback_outcomes": {
+    "hold_firm": 1,
+    "fold_to_peer": 0,
+    "surface_guess": 0
+  },
+  "recent_dreams": [
+    {
+      "dream_id": "dream-a1b2c3d4e5",
+      "timestamp_utc": "2026-11-28T13:10:00.123456Z",
+      "session_id": "sess-a1b2c3d4e5",
+      "learner_id": "student_a",
+      "chapter_id": "chapter_1_binary_search",
+      "chapter_slug": "binary_search_vault",
+      "raw_log_count": 8,
+      "pruned_log_count": 2,
+      "retained_log_count": 6,
+      "ai_source": "bedrock",
+      "model_id": "eu.amazon.nova-pro-v1:0",
+      "blueprint": { "...": "DreamBlueprintSchema" }
+    }
+  ],
+  "updated_at_utc": "2026-11-28T13:10:00Z"
+}
+```
+
+---
+
+### 11. `POST /learner/{learner_id}/reset`
+
+One-click demo reset restoring `student_a` or `student_b` to clean initial mastery, clearing active blind spots, deleting stored Dreamer blueprints, and removing cached sessions.
+
+**Response `200 OK`:**
+
+```json
+{
+  "learner_id": "student_a",
+  "reset_applied": true,
+  "storage_mode": "dynamodb",
+  "cleared_dreams": 1,
+  "cleared_sessions": 1,
+  "current_mastery": {
+    "Binary Search Boundaries": 54,
+    "Insertion Sort Edge Cases": 48,
+    "Loop Invariant Discipline": 46,
+    "Loop Termination Proofs": 42,
+    "Pushback Resistance": 58
+  },
+  "unlocked_chapters": [
+    "chapter_1_binary_search"
+  ],
+  "completed_chapters": [],
+  "active_blind_spots": [],
+  "updated_at_utc": "2026-11-28T13:15:00Z"
+}
+```
+
+---
+
+### 12. `POST /notes/upload`
+
+Stores pasted GAD lecture notes for a learner in S3 (`team11-peerquest-notes`) under `notes/<learner_id>/<note_id>.json`, with automatic memory fallback when S3 is unavailable.
+
+**Request Body:**
+
+```json
+{
+  "learner_id": "student_a",
+  "title": "Binary Search Loop Invariant Notes",
+  "topic": "Binary Search",
+  "content": "Closed interval [left, right] requires while left <= right so single-element intervals run."
+}
+```
+
+**Response `200 OK`:**
+
+```json
+{
+  "note_id": "note-20261128T132000-a1b2c3",
+  "learner_id": "student_a",
+  "title": "Binary Search Loop Invariant Notes",
+  "topic": "Binary Search",
+  "content": "Closed interval [left, right] requires while left <= right so single-element intervals run.",
+  "char_count": 94,
+  "s3_bucket": "team11-peerquest-notes",
+  "s3_key": "notes/student_a/note-20261128T132000-a1b2c3.json",
+  "storage_backend": "s3",
+  "created_at_utc": "2026-11-28T13:20:00Z"
+}
+```
+
+---
+
+### 13. `GET /notes/{learner_id}`
+
+Lists saved GAD lecture notes newest-first for a learner from S3 (`team11-peerquest-notes`) or in-memory fallback.
+
+**Response `200 OK`:**
+
+```json
+{
+  "learner_id": "student_a",
+  "storage_backend": "s3",
+  "s3_bucket": "team11-peerquest-notes",
+  "total_notes": 1,
+  "notes": [
+    { "...": "NoteUploadResponse" }
+  ]
+}
+```
+
+---
+
+### 14. `DELETE /notes/{learner_id}/{note_id}`
+
+Deletes a saved GAD lecture note for a learner from S3 (`team11-peerquest-notes`) or in-memory fallback.
+
+**Response `200 OK`:**
+
+```json
+{
+  "learner_id": "student_a",
+  "note_id": "note-20261128T132000-a1b2c3",
+  "deleted": true,
+  "storage_backend": "s3"
+}
+```
+
+---
+
+### 15. `POST /session/chat`
+
+Lets the student ask AI peer Alex questions during an active mission (Screen 3). Alex responds with alternative reasoning under strict non-concession guardrails.
+
+**Request Body:**
+
+```json
+{
+  "session_id": "sess-a1b2c3d4e5",
+  "student_message": "Does your loop still check when only one item remains?",
+  "demo_mode": false
+}
+```
+
+**Response `200 OK`:**
+
+```json
+{
+  "session": { "...": "SessionStateSchema" },
+  "peer_response": {
+    "message": "My code looks right to me on normal inputs. Pin the line you distrust and test an input that breaks it.",
+    "stance": "confident",
+    "conviction_pct": 90,
+    "conceded": false,
+    "guardrail_note": "Guardrail active: pin a line and prove a failure in the verifier.",
+    "follow_up_prompt": "Pin a line or run a failing test input."
+  },
+  "ai_source": "bedrock",
+  "model_id": "eu.amazon.nova-lite-v1:0",
+  "step_log": { "...": "StepLogEntry (event_type=PEER_CHAT)" }
+}
+```
+
+---
+
+### 16. `GET /learner/{learner_id}/roadmap`
+
+Returns the learner's course overview across weeks (Screen 1), unlocked/completed/locked 4-mission vault escape steps and Glitch Hound chase distance (Screen 2), AI-generated chapters from uploaded PDFs, and the Boss Flaw chosen by Dreamer from mistakes across Missions 1 to 3 (Screen 5).
+
+**Response `200 OK`:**
+
+```json
+{
+  "course": "TUM CIT · Grundlagen: Algorithmen und Datenstrukturen (IN0007)",
+  "learner": { "...": "LearnerProfileSummarySchema" },
+  "storage_mode": "dynamodb",
+  "storyline_title": "Escape the Glitch Vault",
+  "monster_name": "The Off-by-One Glitch Hound",
+  "monster_distance": 75,
+  "escaped_vault": false,
+  "completed_count": 2,
+  "total_missions": 4,
+  "completion_pct": 50,
+  "weeks": [
+    {
+      "week_number": 1,
+      "title": "Week 1: Escape the Glitch Vault",
+      "subtitle": "4-mission monster escape (Trace -> Patch -> Teach Alex -> Dreamer Boss)",
+      "status": "unlocked",
+      "locked": false,
+      "coming_soon": false,
+      "missions": [
+        {
+          "mission_id": "mission_1_trace",
+          "mission_type": "trace",
+          "chapter_id": "chapter_1_binary_search",
+          "slug": "binary_search_vault",
+          "mission_number": 1,
+          "title": "Door 1: Pointer Trace Lock",
+          "room_name": "Gate 1 · Trace Lock",
+          "difficulty": "Step 1",
+          "status": "completed",
+          "locked": false,
+          "unlock_condition": "Always unlocked (Mission 1)",
+          "story_beat": "The Glitch Hound blocks Gate 1. Trace every array pointer step to crack the lock.",
+          "mission_brief": "Predict left, right, mid, and the branch action for every binary search step.",
+          "practical_example": "...",
+          "flaw_focus": "Pointer trace across closed intervals",
+          "trace_puzzle": { "...": "TracePuzzleSchema" },
+          "patch_puzzle": null
+        }
+      ]
+    },
+    {
+      "week_number": 2,
+      "title": "Week 2: Sorting & Invariants",
+      "subtitle": "Upload slides or finish Week 1",
+      "status": "locked",
+      "locked": true,
+      "coming_soon": true,
+      "missions": []
+    }
+  ],
+  "dreamer_flaw_choice": {
+    "next_chapter_id": "chapter_2a_insertion_sort",
+    "next_chapter_slug": "insertion_sort_gate",
+    "next_chapter_title": "Chapter 2A: Insertion Sort Gate",
+    "chosen_flaw_focus": "Index-0 boundary transfer in shifting loops",
+    "reason": "...",
+    "based_on_mistakes": ["..."],
+    "source": "dreamer_history"
+  },
+  "generated_chapters": [],
+  "updated_at_utc": "2026-11-28T13:10:00Z"
+}
+```
+
+---
+
+### 17. `POST /mission/trace`
+
+Deterministically grades Mission 1 (Trace Lock) in Python without calling any LLM. Passing pushes the Glitch Hound back (`monster_distance + 15`) and unlocks `mission_2_patch`. Wrong steps log the mistake for Dreamer and move the Glitch Hound closer (`monster_distance - 10`).
+
+**Request Body:**
+
+```json
+{
+  "learner_id": "student_a",
+  "mission_id": "mission_1_trace",
+  "chapter_id": "chapter_1_binary_search",
+  "steps": [
+    { "left": 0, "right": 3, "mid": 1, "next_action": "go_right" },
+    { "left": 2, "right": 3, "mid": 2, "next_action": "go_right" },
+    { "left": 3, "right": 3, "mid": 3, "next_action": "found" }
+  ]
+}
+```
+
+**Response `200 OK`:**
+
+```json
+{
+  "learner_id": "student_a",
+  "mission_id": "mission_1_trace",
+  "passed": true,
+  "correct_count": 3,
+  "total_steps": 3,
+  "step_results": [],
+  "mistakes_logged": [],
+  "monster_distance": 80,
+  "unlocked_missions": ["mission_1_trace", "mission_2_patch"],
+  "completed_missions": ["mission_1_trace"],
+  "next_mission_id": "mission_2_patch",
+  "story_feedback": "Door 1 opened! You traced every pointer step accurately and pushed the Glitch Hound back."
+}
+```
+
+---
+
+### 18. `POST /mission/patch`
+
+Deterministically grades Mission 2 (Bridge Patch) across 3 Python test cases (empty array, 1-element target match, sorted multi-element lookup) without calling any LLM. Passing pushes the Glitch Hound back (`monster_distance + 15`) and unlocks `mission_3_teach_alex`. Failing logs the boundary mistake for Dreamer (`monster_distance - 10`).
+
+**Request Body:**
+
+```json
+{
+  "learner_id": "student_a",
+  "mission_id": "mission_2_patch",
+  "chapter_id": "chapter_1_binary_search",
+  "ordered_block_ids": ["b_init", "b_mid", "b_cmp", "b_ret"],
+  "selected_condition_id": "cond_le"
+}
+```
+
+**Response `200 OK`:**
+
+```json
+{
+  "learner_id": "student_a",
+  "mission_id": "mission_2_patch",
+  "passed": true,
+  "order_correct": true,
+  "condition_correct": true,
+  "test_results": [],
+  "mistakes_logged": [],
+  "monster_distance": 95,
+  "unlocked_missions": ["mission_1_trace", "mission_2_patch", "mission_3_teach_alex"],
+  "completed_missions": ["mission_1_trace", "mission_2_patch"],
+  "next_mission_id": "mission_3_teach_alex",
+  "story_feedback": "Bridge repaired! All 3 Python checks passed and Door 2 unlocked."
+}
+```
+
+---
+
+### 19. `POST /chapters/generate`
+
+Accepts `multipart/form-data` with `.pdf`, `.txt`, or `.md` lecture slides (`slides_file`) and an optional exercise sheet (`exercise_file`). Parses text deterministically in `parser.py`, stores the extracted material to S3/memory notes, generates a 4-mission storyline chapter via Bedrock Nova / OpenRouter / deterministic fallback, attaches real Trace and Patch puzzles, and saves the generated week to DynamoDB/memory.
+
+**Form Fields (`multipart/form-data`):**
+
+- `slides_file`: required `.pdf`, `.txt`, or `.md` upload (max 10 MB, max 40 PDF pages)
+- `exercise_file`: optional `.pdf`, `.txt`, or `.md` upload
+- `learner_id`: string (default `"student_a"`)
+- `week_label`: string (default `"Week 2"`)
+- `theme`: string (default `"Escape the Glitch Vault"`)
+- `demo_mode`: boolean (`"true"` forces deterministic fallback; default `"false"`)
+
+**Response `200 OK`:** `GeneratedChapterRecordSchema` containing `chapter_id`, `s3_key`, `ai_source`, `model_id`, `parsed_summary`, `storyline` (4 missions), `trace_puzzle`, and `patch_puzzle`.
+
+---
+
+### 20. `GET /chapters/generated/{learner_id}`
+
+Returns all custom 4-mission storyline chapters uploaded and generated for a learner (`total_chapters`, `chapters`).
+
+---
+
+## Frontend Dashboard Endpoint Map
+
+Use this mapping when connecting the frontend screens and `PeerQuest Learning Dashboard` UI to the live TUM `IN0007` backend:
+
+| Screen / Dashboard Area | Primary Endpoints | Fields to Render |
+| --- | --- | --- |
+| Screen 1 (`My Journey` / Weeks & PDF Upload) | `GET /learner/{learner_id}/roadmap`, `POST /chapters/generate`, `GET /chapters/generated/{learner_id}` | `course`, `storyline_title`, `monster_name`, `monster_distance`, `escaped_vault`, `weeks`, `generated_chapters`, `completion_pct` |
+| Screen 2 (`Missions` / 4-Door Chase Map) | `GET /learner/{learner_id}/roadmap` | `weeks[i].missions` (`mission_number`, `mission_type`, `story_beat`, `status`, `locked`, `trace_puzzle`, `patch_puzzle`) |
+| Mission 1 (`Pointer Trace Lock`) & Mission 2 (`Bridge Patch`) | `POST /mission/trace`, `POST /mission/patch` | `step_results`, `test_results`, `monster_distance`, `mistakes_logged`, `next_mission_id`, `story_feedback` |
+| Mission 3 (`Teach Alex` + AI Peer Chat) | `POST /session/start`, `POST /session/chat`, `POST /session/pin`, `POST /session/verify`, `POST /session/pushback`, `POST /session/hint`, `GET /session/{session_id}` | `code_lines`, `conviction_pct`, `signals`, `peer_response`, `verifier_result`, `pushback_options` |
+| Screen 5 (`Dreamer Boss` / AI Peer Flaw) | `POST /session/dream`, `GET /learner/{learner_id}/roadmap`, `POST /session/start` | `cross_mission_mistakes`, `dreamer_flaw_choice` (`next_chapter_id`, `chosen_flaw_focus`, `reason`, `based_on_mistakes`), `blueprint` |
+| `Notes` & `Challenge Arena` | `POST /notes/upload`, `GET /notes/{learner_id}`, `DELETE /notes/{learner_id}/{note_id}`, `GET /chapters`, `POST /session/verify` | S3 lecture notes, chapter `presets`, and custom counterexample `trace` / `actual_text` / `expected_text` |
+| `Progress` & `Achievements` / Reset | `GET /learner/{learner_id}/progress`, `POST /learner/{learner_id}/reset` | `current_mastery`, `mastery_delta`, `active_blind_spots`, `pushback_outcomes`, `recent_dreams`, one-click reset |
 
 ---
 
