@@ -1,0 +1,145 @@
+{
+  "product": {
+    "name": "PeerQuest",
+    "course": "IN0007 · Grundlagen: Algorithmen und Datenstrukturen",
+    "audience": "First-year CIT students, including non-native speakers",
+    "lectureWeek": 5,
+    "examInDays": 2,
+    "scenarioTime": "22:00"
+  },
+  "hero": {
+    "kicker": "Week 5 · Exam in 2 days · 22:00",
+    "title": "Teach the classmate who is sure the code is fine.",
+    "lede": "The slides show the easy example. Every test on the slide passes. PeerQuest is a short adventure: you teach Alex, a classmate who sounds sure and is sometimes wrong. Alex changes the code only when your test actually fails.",
+    "primary": "Start tonight",
+    "secondary": "Look at the missions"
+  },
+  "facts": [
+    { "label": "When", "value": "22:00, two days before the exam" },
+    { "label": "Course", "value": "Week 5 of Algorithmen und Datenstrukturen" },
+    { "label": "Who", "value": "First-year CIT, including non-native speakers" },
+    { "label": "With", "value": "Alex, confident and flawed" }
+  ],
+  "problems": [
+    {
+      "title": "Studying feels dead",
+      "body": "The slides are boring, motivation drops, and the deck never shows a practical case that can fail."
+    },
+    {
+      "title": "One explanation does not fit",
+      "body": "Each student starts from a different place. Slide notes are thin, and non-native speakers lose the thread."
+    },
+    {
+      "title": "The room stays quiet",
+      "body": "Participation feels impossible. Reading is passive. Nobody practices the reflection the course wants."
+    },
+    {
+      "title": "The usual AI agrees too fast",
+      "body": "It is kind even when you are wrong. It says you are right. You never practice defending a reason."
+    }
+  ],
+  "loop": [
+    { "n": "1", "title": "Challenge", "text": "Read Alex's draft. It looks like the slide." },
+    { "n": "2", "title": "Pin", "text": "Mark one line and name the idea." },
+    { "n": "3", "title": "Verify", "text": "Run an input the slides skipped." },
+    { "n": "4", "title": "Pushback", "text": "Alex argues back. Do not just agree." },
+    { "n": "5", "title": "Dream", "text": "Keep what mattered. Open the next room." }
+  ],
+  "pillars": [
+    {
+      "n": "01",
+      "title": "AI Peer",
+      "text": "Alex is sure, friendly, and sometimes wrong. The full product speaks with Amazon Bedrock. This demo uses the chapter script so the night still runs with no server."
+    },
+    {
+      "n": "02",
+      "title": "Learning parameters",
+      "text": "Boundaries, termination, loop invariants, and pushback resistance start at different levels for Maya and Jonas. The monitor moves only what you actually practice."
+    },
+    {
+      "n": "03",
+      "title": "Relevance monitor",
+      "text": "Four signals say what counted: the line, the idea, the failing input, and whether your reason survived Alex's excuse."
+    },
+    {
+      "n": "04",
+      "title": "Mission rooms",
+      "text": "A vault, a gate, and a drill. Teaching someone is the game. You learn the week-5 material by making Alex update the draft."
+    }
+  ],
+  "outcomes": [
+    { "title": "Attempt the question", "text": "Confidence starts at 'not at all'. A defended proof moves it. A fold does not pretend you are ready." },
+    { "title": "Enjoy the night more", "text": "You say, on a simple scale, whether this beat rereading the slides." },
+    { "title": "Subject-style feedback", "text": "A short tutor note reacts to the path you actually took." },
+    { "title": "Critical thinking", "text": "The monitor keeps the moment you almost agreed with a wrong excuse." },
+    { "title": "Active reflection", "text": "You write the sentence you could say in the exercise class." }
+  ],
+  "scenario": {
+    "kicker": "Concrete night",
+    "title": "Exam in two days. No confidence at all.",
+    "body": "It is 22:00. The exam in Grundlagen: Algorithmen und Datenstrukturen is in two days, and this is week 5 of the lecture. The slides show binary search on a tidy list. Every example on the slide passes. You do not feel ready. You are a first-year at CIT. The lecture is not in your first language, the room goes quiet when a tutor asks for a counterexample, and the AI chat from last night agreed with you even when the bound was wrong. Tonight you do not ask for the solution. You sit with Alex, a classmate who is sure the draft is correct. You pin one line, you run an input the slides skipped, and you answer when Alex argues back. If the reason holds, the next room opens. If you agree too quickly, the next room is a drill, not a free pass."
+  },
+  "exampleNight": "Maya opens the Binary Search Vault at 22:00. She pins the strict less-than on the while line, then tries the slide's own list. It passes, so Alex refuses to agree. She tries a one-element list. The draft returns -1. Alex worries that a less-than-or-equal loop would run forever. Maya explains why the range still shrinks. Alex rewrites the line. The dream cycle drops stale notes from earlier in the week and opens the Insertion Sort Gate.",
+  "profiles": [
+    {
+      "learner_id": "student_a",
+      "short": "Maya",
+      "role": "Starts careful on edges",
+      "blurb": "Maya checks where a range starts and ends. She is learning to keep a reason when a peer sounds sure."
+    },
+    {
+      "learner_id": "student_b",
+      "short": "Jonas",
+      "role": "Finds lines quickly",
+      "blurb": "Jonas spots a suspicious line fast. He is still deciding what to say when a confident peer pushes back."
+    }
+  ],
+  "rooms": {
+    "binary_search_vault": {
+      "blurb": "The slide example passes. A one-element array is a different story.",
+      "practices": "When does the search loop stop?",
+      "locked": "This is the entry room. It is always open."
+    },
+    "insertion_sort_gate": {
+      "blurb": "A new minimum has to move into the first slot.",
+      "practices": "Can the value reach index 0?",
+      "locked": "Opens after you defend a reason and run the dream cycle."
+    },
+    "pushback_drill": {
+      "blurb": "Alex already 'fixed' the loop. Repeated values can still fool the draft.",
+      "practices": "Will you keep the reason when Alex objects?",
+      "locked": "Opens if you agree too fast, or skip the reason, and then run the dream cycle."
+    }
+  },
+  "debrief": {
+    "hold_firm": {
+      "standard": "This reply holds. Alex updates the line and the same input passes.",
+      "plain": "This answer is strong enough. Alex changes the line, and your test now passes."
+    },
+    "fold_to_peer": {
+      "standard": "This reply agrees with a wrong excuse. The bug stays, and the monitor logs it.",
+      "plain": "This answer agrees with Alex even though the test failed. The mistake stays in the code."
+    },
+    "surface_guess": {
+      "standard": "This reply names the edit and skips the reason the loop still stops.",
+      "plain": "This answer says what to change, but not why the loop still ends."
+    }
+  },
+  "guardrail": {
+    "standard": "Alex cannot agree yet. This input still passes the draft. Try a case the slides skipped.",
+    "plain": "Alex will not say you are right yet. This test still passes. Try a smaller or stranger case."
+  },
+  "feedback": {
+    "none": "No room finished yet. After you answer Alex, this note becomes a short subject-style comment on what you did.",
+    "hold_firm": "You found a real boundary, proved it with an input, and kept the reason when Alex objected. That is the week-5 skill the exam asks for. The grade does not appear by magic. You can now attempt the question instead of rereading the slide.",
+    "fold_to_peer": "You produced a failing input, then agreed with an excuse that was wrong. Politeness is not proof. The next mission is a pushback drill so the critical-thinking part catches up with the bug-finding part.",
+    "surface_guess": "You wanted the code changed without saying why it still terminates. The exam will ask for that sentence. The drill room is there so you practice it before Monday."
+  },
+  "enjoyLabels": [
+    "Less than the slides",
+    "A little less",
+    "About the same",
+    "A bit more",
+    "Much more than the slides"
+  ]
+}

@@ -7,6 +7,8 @@ from backend.schemas import (
     PatchConditionOptionSchema,
     PatchPuzzleSchema,
     PatchTestCaseResult,
+    TeachOptionSchema,
+    TeachPuzzleSchema,
     TracePuzzleSchema,
     TraceStepPromptSchema,
     TraceStepResultSchema,
@@ -161,6 +163,47 @@ def run_binary_search_first_occurrence(
     return ans, trace, steps, False
 
 
+def run_bst_locate(
+    arr: list[int],
+    target: int,
+    inclusive_left: bool = True,
+    step_budget: int = BINARY_SEARCH_STEP_BUDGET,
+) -> tuple[int, list[str], int, bool]:
+    """Execute external BST locate(k) over sorted keys with buggy (>) or reference (>=) rule."""
+    left = 0
+    right = len(arr) - 1
+    trace: list[str] = []
+    steps = 0
+
+    while left < right:
+        steps += 1
+        if steps > step_budget:
+            trace.append(f"BUDGET_EXCEEDED after {step_budget} steps at L={left}, R={right}")
+            return -1, trace, steps, True
+
+        mid = (left + right) // 2
+        splitter_key = arr[mid]
+        trace.append(
+            f"step={steps}: range=[{left}..{right}], splitter={splitter_key}, target={target}"
+        )
+        go_left = splitter_key >= target if inclusive_left else splitter_key > target
+        if go_left:
+            trace.append(
+                f"key({splitter_key}) {'>=' if inclusive_left else '>'} {target} -> left subtree"
+            )
+            right = mid
+        else:
+            trace.append(f"go right subtree (left={mid + 1})")
+            left = mid + 1
+
+    leaf = arr[left]
+    result = leaf if leaf >= target else -1
+    trace.append(
+        f"LEAF index={left}, key={leaf} -> locate({target})={result if result != -1 else 'infinity (-1)'}"
+    )
+    return result, trace, steps, False
+
+
 def _validate_reference_output(
     algorithm: str,
     arr: list[int],
@@ -185,6 +228,11 @@ def _validate_reference_output(
             and arr[reference_output] == target
             and target not in arr[:reference_output]
         )
+    if algorithm == "bst_locate":
+        assert target is not None
+        expected_candidates = [val for val in arr if val >= target]
+        expected = expected_candidates[0] if expected_candidates else -1
+        return reference_output == expected
     if algorithm == "insertion_sort":
         return reference_output == sorted(arr)
     return False
@@ -246,7 +294,7 @@ def verify_counterexample(
             f"Keep test arrays at most {MAX_ARRAY_LENGTH} elements.",
         )
 
-    if algorithm in ("binary_search", "binary_search_first_occurrence"):
+    if algorithm in ("binary_search", "binary_search_first_occurrence", "bst_locate"):
         if target is None:
             return _error_result(
                 algorithm,
@@ -254,7 +302,7 @@ def verify_counterexample(
                 None,
                 run_fixed_version,
                 effective_budget,
-                "An integer target is required for binary search verification.",
+                "An integer target is required for search verification.",
             )
         if arr != sorted(arr):
             return _error_result(
@@ -263,7 +311,16 @@ def verify_counterexample(
                 target,
                 run_fixed_version,
                 effective_budget,
-                "Binary search requires a sorted array in ascending order (e.g. 1, 3, 5, 7).",
+                "Search verification requires a sorted array in ascending order (e.g. 1, 3, 5, 7).",
+            )
+        if algorithm == "bst_locate" and len(set(arr)) != len(arr):
+            return _error_result(
+                algorithm,
+                arr,
+                target,
+                run_fixed_version,
+                effective_budget,
+                "BST locate requires unique leaf keys in ascending order (e.g. 3, 5, 10, 14, 19, 28).",
             )
 
     if algorithm == "binary_search":
@@ -288,6 +345,14 @@ def verify_counterexample(
         )
         reference_output, _, _, ref_exceeded = run_binary_search_first_occurrence(
             arr, target, keep_searching_left=True, step_budget=effective_budget
+        )
+    elif algorithm == "bst_locate":
+        assert target is not None
+        actual_output, trace, steps, budget_exceeded = run_bst_locate(
+            arr, target, inclusive_left=run_fixed_version, step_budget=effective_budget
+        )
+        reference_output, _, _, ref_exceeded = run_bst_locate(
+            arr, target, inclusive_left=True, step_budget=effective_budget
         )
     else:
         return _error_result(
@@ -375,6 +440,30 @@ def compute_binary_search_trace_steps(
     return steps
 
 
+def compute_bst_locate_trace_steps(
+    arr: list[int], target: int
+) -> list[tuple[int, int, int, str]]:
+    """Compute exact external BST locate(k) steps across internal splitters and leaf target."""
+    if not arr or arr != sorted(arr) or len(set(arr)) != len(arr):
+        raise ValueError("BST locate requires unique leaf keys in ascending order.")
+
+    left = 0
+    right = len(arr) - 1
+    steps: list[tuple[int, int, int, str]] = []
+    while left < right and len(steps) < 11:
+        mid = (left + right) // 2
+        if arr[mid] >= target:
+            steps.append((left, right, mid, "go_left"))
+            right = mid
+        else:
+            steps.append((left, right, mid, "go_right"))
+            left = mid + 1
+
+    action = "found" if arr[left] >= target else "not_found"
+    steps.append((left, right, left, action))
+    return steps
+
+
 def build_trace_puzzle(
     mission_id: str = "mission_1_trace",
     algorithm: str = "binary_search",
@@ -382,6 +471,36 @@ def build_trace_puzzle(
     target: Optional[int] = None,
 ) -> TracePuzzleSchema:
     """Build deterministic Mission 1 (Trace Lock) puzzle without LLM calls."""
+    if algorithm == "bst_locate":
+        puzzle_arr = list(arr) if arr is not None else [3, 5, 10, 14, 19, 28]
+        puzzle_target = int(target) if target is not None else 10
+        expected = compute_bst_locate_trace_steps(puzzle_arr, puzzle_target)
+        prompts = [
+            TraceStepPromptSchema(
+                step_number=idx,
+                prompt=f"Trace BST step {idx}: enter left, right, mid, and subtree action.",
+                hint="Check splitter key arr[mid]: if key >= target go_left (right = mid), else go_right; at leaf check arr[mid] >= target.",
+            )
+            for idx, _ in enumerate(expected, start=1)
+        ]
+        return TracePuzzleSchema(
+            mission_id=mission_id,
+            algorithm="bst_locate",
+            array=puzzle_arr,
+            target=puzzle_target,
+            code_lines=[
+                "left, right = 0, len(arr) - 1",
+                "while left < right:",
+                "    mid = (left + right) // 2",
+                "    if arr[mid] >= target:",
+                "        right = mid  # left subtree holds keys <= arr[mid]",
+                "    else: left = mid + 1",
+                "return arr[left] if arr[left] >= target else -1",
+            ],
+            expected_step_count=len(expected),
+            steps=prompts,
+        )
+
     if arr is None or target is None:
         if algorithm == "insertion_sort":
             puzzle_arr, puzzle_target = [-5, -2, 0, 4], 4
@@ -422,9 +541,14 @@ def grade_trace_mission(
     arr: list[int],
     target: int,
     submitted_steps: list[TraceStepSubmission],
+    algorithm: str = "binary_search",
 ) -> tuple[bool, int, int, list[TraceStepResultSchema], list[str]]:
     """Deterministically grade every submitted pointer step in Mission 1 (Trace Lock)."""
-    expected = compute_binary_search_trace_steps(arr, target)
+    expected = (
+        compute_bst_locate_trace_steps(arr, target)
+        if algorithm == "bst_locate"
+        else compute_binary_search_trace_steps(arr, target)
+    )
     step_results: list[TraceStepResultSchema] = []
     mistakes: list[str] = []
     correct_count = 0
@@ -489,6 +613,47 @@ def grade_trace_mission(
 
 def _patch_spec(algorithm: str) -> dict[str, Any]:
     """Return canonical Mission 2 patch configuration for supported algorithms."""
+    if algorithm == "bst_locate":
+        return {
+            "algorithm": "bst_locate",
+            "prompt": "Order the external BST locate(k) blocks and select the subtree branch rule (k1 <= k < k2).",
+            "canonical_order": ["t_init", "t_loop", "t_branch", "t_ret"],
+            "blocks": [
+                PatchBlockSchema(
+                    block_id="t_branch",
+                    code="<BRANCH_GUARD>: right = mid\nelse: left = mid + 1",
+                ),
+                PatchBlockSchema(
+                    block_id="t_init",
+                    code="left, right = 0, len(arr) - 1",
+                ),
+                PatchBlockSchema(
+                    block_id="t_ret",
+                    code="return arr[left] if arr[left] >= target else -1",
+                ),
+                PatchBlockSchema(
+                    block_id="t_loop",
+                    code="while left < right: mid = (left + right) // 2",
+                ),
+            ],
+            "correct_condition": "cond_ge",
+            "conditions": [
+                PatchConditionOptionSchema(
+                    condition_id="cond_gt", code="if key > target:"
+                ),
+                PatchConditionOptionSchema(
+                    condition_id="cond_ge", code="if key >= target:"
+                ),
+                PatchConditionOptionSchema(
+                    condition_id="cond_eq", code="if key == target:"
+                ),
+            ],
+            "tests": [
+                ("Locate between leaves [3, 5, 10, 14, 19, 28], target=9", [3, 5, 10, 14, 19, 28], 9, 10),
+                ("Exact splitter key [3, 5, 10, 14, 19, 28], target=10", [3, 5, 10, 14, 19, 28], 10, 10),
+                ("Leftmost leaf [3, 5, 10, 14, 19, 28], target=3", [3, 5, 10, 14, 19, 28], 3, 3),
+            ],
+        }
     if algorithm == "insertion_sort":
         return {
             "algorithm": "insertion_sort",
@@ -595,6 +760,23 @@ def _run_patch_condition(
     algorithm: str, condition_id: str, arr: list[int], target: Optional[int]
 ) -> Any:
     """Run one selected Mission 2 loop guard deterministically against real inputs."""
+    if algorithm == "bst_locate":
+        assert target is not None
+        if condition_id == "cond_ge":
+            out, _, _, _ = run_bst_locate(arr, target, inclusive_left=True)
+            return out
+        if condition_id == "cond_gt":
+            out, _, _, _ = run_bst_locate(arr, target, inclusive_left=False)
+            return out
+        left, right = 0, len(arr) - 1
+        while left < right:
+            mid = (left + right) // 2
+            if arr[mid] == target:
+                right = mid
+            else:
+                left = mid + 1
+        return arr[left] if arr[left] >= target else -1
+
     if algorithm == "insertion_sort":
         if condition_id == "cond_ge0":
             out, _, _, _ = run_insertion_sort(arr, include_zero=True)
@@ -699,3 +881,202 @@ def grade_patch_mission(
 
     passed = order_correct and condition_correct and all_tests_passed
     return passed, order_correct, condition_correct, test_results, mistakes
+
+
+def _teach_spec(algorithm: str) -> dict[str, Any]:
+    """Return deterministic concept puzzle and rubric for Mission 3 (Teach Alex the Concept)."""
+    if algorithm == "bst_locate":
+        return {
+            "algorithm": "bst_locate",
+            "concept_title": "External Binary Search Tree Invariant (k1 <= k < k2)",
+            "alex_question": (
+                "In external search trees, slide 12 checks `key(v) >= k` to branch left! "
+                "Shouldn't an exact match `key(v) == k` go right instead?"
+            ),
+            "alex_misconception": (
+                "I changed `key(v) >= k` to `key(v) > k` because equal values feel like they belong on the right."
+            ),
+            "correct_option": "opt_ge_left",
+            "options": [
+                TeachOptionSchema(
+                    option_id="opt_gt_right",
+                    label="Branch left only on key(v) > k so equal keys visit the right subtree",
+                ),
+                TeachOptionSchema(
+                    option_id="opt_ge_left",
+                    label="Keep key(v) >= k going left because the invariant puts k1 <= k < k2",
+                ),
+                TeachOptionSchema(
+                    option_id="opt_eq_stop",
+                    label="Return immediately at internal splitter node v without checking leaves",
+                ),
+            ],
+            "explanation_prompt": (
+                "Teach Alex WHY `key(v) >= k` goes left in an external search tree instead of `>`."
+            ),
+            "keyword_groups": [
+                ("search tree invariant k1 <= k < k2", ("<=", "invariant", "invariante", "suchbaum-regel", "left", "teilbaum")),
+                ("exact splitter leaf placement", ("equal", "==", "exact", "same", "splitter", "leaf", "blatt", "key(v)")),
+                ("minimal key >= target", ("minimal", "smallest", "miss", "skip", "wrong subtree", "right")),
+            ],
+        }
+
+    if algorithm == "insertion_sort":
+        return {
+            "algorithm": "insertion_sort",
+            "concept_title": "Index-0 Shifting Bound in Insertion Sort",
+            "alex_question": (
+                "In insertion sort, I wrote `while j > 0` so `j` stays strictly positive. "
+                "Why would we ever need `j >= 0`?"
+            ),
+            "alex_misconception": (
+                "Element 0 is already at the start, so skipping `j == 0` avoids shifting off the front."
+            ),
+            "correct_option": "opt_ge0_shift",
+            "options": [
+                TeachOptionSchema(
+                    option_id="opt_gt0_safe",
+                    label="Keep while j > 0 so j never hits zero",
+                ),
+                TeachOptionSchema(
+                    option_id="opt_ge0_shift",
+                    label="Use while j >= 0 so index 0 is compared and shifted when key is smaller",
+                ),
+                TeachOptionSchema(
+                    option_id="opt_gt1_fast",
+                    label="Use while j > 1 because index 0 stays fixed",
+                ),
+            ],
+            "explanation_prompt": (
+                "Teach Alex WHY `j >= 0` is required and what happens to `arr[0]` without it."
+            ),
+            "keyword_groups": [
+                ("index 0 boundary", ("index 0", "arr[0]", "first", "front", "zero", "j == 0", "j >= 0")),
+                ("smallest key shifting", ("small", "shift", "move", "compare", "minimum", "key")),
+                ("loop termination", ("stop", "j = -1", "j -= 1", "sorted prefix", "invariant")),
+            ],
+        }
+
+    if algorithm == "binary_search_first_occurrence":
+        return {
+            "algorithm": "binary_search_first_occurrence",
+            "concept_title": "Earliest Duplicate Search Invariant",
+            "alex_question": (
+                "When `arr[mid] == target`, we already found target! Why shouldn't I return `mid` right away?"
+            ),
+            "alex_misconception": (
+                "Returning immediately on `arr[mid] == target` always finds a valid match faster."
+            ),
+            "correct_option": "opt_keep_left",
+            "options": [
+                TeachOptionSchema(
+                    option_id="opt_early_ret",
+                    label="Return mid immediately on the first match",
+                ),
+                TeachOptionSchema(
+                    option_id="opt_keep_left",
+                    label="Save ans = mid and set right = mid - 1 to check for earlier copies",
+                ),
+                TeachOptionSchema(
+                    option_id="opt_keep_right",
+                    label="Save ans = mid and set left = mid + 1 to find the last copy",
+                ),
+            ],
+            "explanation_prompt": (
+                "Teach Alex WHY returning `mid` early breaks duplicate queries."
+            ),
+            "keyword_groups": [
+                ("duplicate handling", ("duplicate", "copy", "copies", "earlier", "first", "leftmost")),
+                ("leftward narrowing", ("right = mid - 1", "left", "ans", "record", "save", "continue")),
+                ("early return bug", ("early", "miss", "skip", "index")),
+            ],
+        }
+
+    return {
+        "algorithm": "binary_search",
+        "concept_title": "Closed Search Intervals & Single-Element Termination",
+        "alex_question": (
+            "Wait: when `left == right`, only one element remains. Shouldn't I write `while left < right:` "
+            "so `left == right` doesn't loop forever?"
+        ),
+        "alex_misconception": (
+            "I fear `while left <= right:` causes an infinite loop when left and right meet."
+        ),
+        "correct_option": "opt_le_check",
+        "options": [
+            TeachOptionSchema(
+                option_id="opt_lt_safe",
+                label="Keep while left < right: because equal pointers loop forever",
+            ),
+            TeachOptionSchema(
+                option_id="opt_le_check",
+                label="Use while left <= right: so a 1-element interval is checked and terminates",
+            ),
+            TeachOptionSchema(
+                option_id="opt_neq_only",
+                label="Use while left != right: so bounds cross safely",
+            ),
+        ],
+        "explanation_prompt": (
+            "Teach Alex WHY `while left <= right:` checks the last element AND still stops cleanly."
+        ),
+        "keyword_groups": [
+            ("one remaining element", ("one", "single", "last", "1-element", "left == right", "left==right", "equal", "same index")),
+            ("termination on mismatch", ("mid + 1", "mid - 1", "shrink", "terminate", "stop", "exit", "no infinite", "not infinite")),
+            ("skip prevention", ("skip", "miss", "check", "inclusive", "<=")),
+        ],
+    }
+
+
+def build_teach_puzzle(
+    mission_id: str = "mission_3_teach_alex",
+    algorithm: str = "binary_search",
+) -> TeachPuzzleSchema:
+    """Build deterministic Mission 3 (Teach Alex the Concept) prompt and rule choices."""
+    spec = _teach_spec(algorithm)
+    return TeachPuzzleSchema(
+        mission_id=mission_id,
+        algorithm=spec["algorithm"],
+        concept_title=spec["concept_title"],
+        alex_question=spec["alex_question"],
+        alex_misconception=spec["alex_misconception"],
+        options=spec["options"],
+        explanation_prompt=spec["explanation_prompt"],
+        min_explanation_chars=20,
+    )
+
+
+def grade_teach_mission(
+    algorithm: str,
+    selected_option_id: str,
+    student_explanation: str,
+) -> tuple[bool, bool, bool, list[str], list[str]]:
+    """Deterministically grade the learner's Mission 3 concept rule and explanation."""
+    spec = _teach_spec(algorithm)
+    valid_options = {opt.option_id for opt in spec["options"]}
+    option_correct = selected_option_id == spec["correct_option"]
+
+    clean_text = " ".join(student_explanation.split()).strip()
+    lowered = clean_text.lower()
+    matched_concepts: list[str] = []
+    for concept_name, keywords in spec["keyword_groups"]:
+        if any(kw in lowered for kw in keywords):
+            matched_concepts.append(concept_name)
+
+    explanation_clear = len(clean_text) >= 20 and len(matched_concepts) >= 2
+    mistakes: list[str] = []
+
+    if selected_option_id not in valid_options:
+        mistakes.append(f"Mission 3 Teach Alex: unknown concept rule '{selected_option_id}'.")
+    elif not option_correct:
+        mistakes.append(
+            f"Mission 3 Teach Alex: misconception chosen ({selected_option_id}) on {spec['concept_title']}."
+        )
+
+    if not explanation_clear:
+        mistakes.append(
+            f"Mission 3 Teach Alex: incomplete explanation of {spec['concept_title']}."
+        )
+
+    passed = option_correct and explanation_clear
+    return passed, option_correct, explanation_clear, matched_concepts, mistakes

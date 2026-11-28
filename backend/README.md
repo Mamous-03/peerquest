@@ -6,13 +6,17 @@ This folder holds the `Python` and `FastAPI` service, deterministic Python missi
 
 ## Components
 
-- `main.py`: `FastAPI` service, 4-mission state machine, `monster_distance` tracker, `POST /mission/trace`, `POST /mission/patch`, `POST /chapters/generate`, Teach Alex desk, Dreamer Boss, and note routes.
+- `main.py`: `FastAPI` service, 4-mission state machine, `monster_distance` tracker, `POST /mission/trace`, `POST /mission/patch`, `POST /mission/teach`, `POST /chapters/generate`, Mission 4 Dreamer Boss (`POST /session/*`), and note routes.
 - `schemas.py`: `Pydantic v2` request, response, puzzle, storyline, and strict structured-output schemas.
-- `verifier.py`: Non-AI Python graders for Mission 1 (`Trace Lock`), Mission 2 (`Bridge Patch`), and Mission 3 (`Code Verifier` guardrail).
-- `parser.py`: Non-AI `.pdf` (`pypdf`), `.txt`, and `.md` slide and exercise parser with topic and code extraction.
-- `bedrock_client.py`: Three-tier model client (`Amazon Bedrock` Nova -> `OpenRouter` `openai/gpt-4o-mini` backup -> `demo_fallback`) for Teach Alex replies, Dreamer consolidation, and chapter storylines.
+- `verifier.py`: Non-AI Python graders for Mission 1 (`Trace Lock`), Mission 2 (`Bridge Patch`), Mission 3 (`Teach Alex` concept rubric), and Mission 4 (`Code Verifier` guardrail), plus TUM `IN0007` external BST `locate(k)`.
+- `parser.py`: Non-AI `.pdf` (`pypdf`), `.txt`, and `.md` slide and exercise parser with German LaTeX umlaut cleanup, topic detection, and code extraction.
+- `bedrock_client.py`: Three-tier model client (`Amazon Bedrock` Nova -> `OpenRouter` `openai/gpt-4o-mini` backup -> `demo_fallback`) for Alex concept/debug replies, Dreamer Boss selection, and chapter storylines.
 - `storage.py`: Single-table `Amazon DynamoDB` and `Amazon S3` store (`PeerQuestStore`) with automatic in-memory fallback.
 - `setup_aws.py` and `verify_aws.py`: Idempotent `team11` resource setup and live AWS check scripts.
+
+Wait-free Demo Lecture Files (`content/demo_lectures`):
+- `content/demo_lectures/IN0007_Ch06_Suchstrukturen.pdf` (104-page TUM IN0007 Ch. 6 slides)
+- `content/demo_lectures/IN0007_Aufgabenblatt_07.pdf` (13-page TUM IN0007 Exercise Sheet 7)
 
 ## AWS Rules (`team11`)
 

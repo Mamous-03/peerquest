@@ -153,12 +153,10 @@ main { padding: 28px 0 48px; }
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
   color: var(--cream);
   text-decoration: none;
-  font-family: var(--font-display), Georgia, serif;
-  font-size: 1.35rem;
 }
+.header .brand-logo { width: 132px; height: auto; }
 
 .brand-mark {
   width: 12px;

@@ -816,6 +816,102 @@ class PeerQuestBedrockClient:
             demo_mode=demo_mode,
         )
 
+    def generate_teach_reaction(
+        self,
+        concept_title: str,
+        alex_question: str,
+        student_explanation: str,
+        passed: bool,
+        option_correct: bool,
+        matched_concepts: list[str],
+        demo_mode: bool = False,
+    ) -> tuple[PeerResponseSchema, str, str]:
+        """Generate Alex's reply after the student teaches a core concept in Mission 3."""
+        if passed:
+            expected_stance = "convinced"
+            expected_conviction = 0
+            expected_conceded = True
+        elif not option_correct:
+            expected_stance = "reinforced_bug"
+            expected_conviction = 85
+            expected_conceded = False
+        else:
+            expected_stance = "skeptical"
+            expected_conviction = 55
+            expected_conceded = False
+
+        def fallback() -> PeerResponseSchema:
+            if passed:
+                return PeerResponseSchema(
+                    message=(
+                        f"Aha! That explanation about {', '.join(matched_concepts[:2]) or concept_title} "
+                        "makes total sense now. I see why the boundary works. Door 3 is open!"
+                    )[:590],
+                    stance="convinced",
+                    conviction_pct=0,
+                    conceded=True,
+                    guardrail_note="Concept mastery check passed: Alex understood the rule and why it works.",
+                    follow_up_prompt="Face Dreamer's Boss door in Mission 4.",
+                )
+            if not option_correct:
+                return PeerResponseSchema(
+                    message=(
+                        "Wait — that rule still matches my flawed habit. Re-read what happens on the edge case and pick the safer invariant rule."
+                    ),
+                    stance="reinforced_bug",
+                    conviction_pct=85,
+                    conceded=False,
+                    guardrail_note="Concept option incorrect: pick the valid rule and explain why it holds.",
+                    follow_up_prompt="Select the right rule and explain the edge case clearly.",
+                )
+            return PeerResponseSchema(
+                message=(
+                    "You picked the right rule, yet your explanation did not tell me why the edge case breaks without it. Give a clearer step-by-step reason."
+                ),
+                stance="skeptical",
+                conviction_pct=55,
+                conceded=False,
+                guardrail_note="Right rule selected, but explanation missed key concept reasoning.",
+                follow_up_prompt="Explain why the wrong rule skips a valid element or key.",
+            )
+
+        system_prompt = (
+            PEER_RESPONSE_FIELDS
+            + "You are Alex, a confused CS classmate asking the student to teach you a core concept. "
+            "Respond to the student's rule choice and explanation in encouraging plain English. "
+            "Copy required_conviction_pct, required_conceded, and required_stance exactly."
+            + PLAIN_ENGLISH_RULES
+        )
+        user_prompt = json.dumps(
+            {
+                "concept_title": concept_title,
+                "alex_question": alex_question,
+                "student_explanation": student_explanation[:400],
+                "option_correct": option_correct,
+                "concept_passed": passed,
+                "matched_concepts": matched_concepts,
+                "required_conviction_pct": expected_conviction,
+                "required_conceded": expected_conceded,
+                "required_stance": expected_stance,
+            }
+        )
+        resp, ai_source, used_model = self.generate_structured(
+            model_id=self.fast_model_id,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            schema_cls=PeerResponseSchema,
+            fallback_factory=fallback,
+            demo_mode=demo_mode,
+        )
+        enforced = resp.model_copy(
+            update={
+                "conceded": expected_conceded,
+                "conviction_pct": expected_conviction,
+                "stance": expected_stance,
+            }
+        )
+        return enforced, ai_source, used_model
+
     def generate_storyline_chapter(
         self,
         week_label: str,
@@ -832,25 +928,25 @@ class PeerQuestBedrockClient:
                 "mission_1_trace",
                 "trace",
                 "Door 1: Pointer Trace Lock",
-                "Predict every loop pointer step to stop the monster at Gate 1.",
+                "Predict every step pointer to stop the monster at Gate 1.",
             ),
             (
                 "mission_2_patch",
                 "patch",
                 "Door 2: Bridge Patch Repair",
-                "Reorder the broken blocks and fix the loop guard before the bridge drops.",
+                "Reorder the broken blocks and fix the condition before the bridge drops.",
             ),
             (
                 "mission_3_teach_alex",
                 "teach_alex",
-                "Door 3: Outsmart Alex's Draft",
-                "Pin Alex's hidden bug, prove it with a failing input, and hold firm.",
+                "Door 3: Teach Alex the Concept",
+                "Alex misunderstands the core rule. Pick the true invariant and explain why it holds.",
             ),
             (
                 "mission_4_dreamer_boss",
                 "dreamer_boss",
-                "Door 4: Dreamer's Boss Flaw",
-                "Beat the custom boss flaw Dreamer built from your past mistakes.",
+                "Door 4: Correct Alex's Boss Bug",
+                "Dreamer built this final code trap from your mistakes. Pin Alex's bug, break it with a test, and hold firm.",
             ),
         ]
 

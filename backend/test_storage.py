@@ -23,7 +23,12 @@ import backend.main as main_module
 from backend.parser import extract_course_signals, extract_document_text
 from backend.schemas import StepLogEntry, TraceStepSubmission
 from backend.storage import PeerQuestStore, _from_ddb, _to_ddb
-from backend.verifier import grade_patch_mission, grade_trace_mission
+from backend.verifier import (
+    grade_patch_mission,
+    grade_teach_mission,
+    grade_trace_mission,
+    verify_counterexample,
+)
 
 
 def _build_minimal_pdf(text: str) -> bytes:
@@ -327,7 +332,69 @@ def test_parser_and_deterministic_mission_graders() -> None:
         good_patch[0] is True and good_patch[1] is True and good_patch[2] is True and len(good_patch[3]) == 3,
         "Valid block order and left <= right guard must pass all 3 Python checks",
     )
-    print("[PASS] Deterministic PDF/TXT parser and Mission 1/2 Python graders")
+
+    # Real 104-page German TUM IN0007 lecture slides + 13-page exercise sheet + bst_locate suite
+    slides_path = REPO_ROOT / "content" / "demo_lectures" / "IN0007_Ch06_Suchstrukturen.pdf"
+    sheet_path = REPO_ROOT / "content" / "demo_lectures" / "IN0007_Aufgabenblatt_07.pdf"
+    _assert(slides_path.exists() and sheet_path.exists(), "Bundled TUM demo PDFs missing")
+
+    slides_pdf = extract_document_text(slides_path.name, slides_path.read_bytes())
+    sheet_pdf = extract_document_text(sheet_path.name, sheet_path.read_bytes())
+    _assert(slides_pdf.page_count == 104, f"Expected 104 slide pages, got {slides_pdf.page_count}")
+    _assert(sheet_pdf.page_count == 13, f"Expected 13 sheet pages, got {sheet_pdf.page_count}")
+    _assert(
+        "Binäre Suchbäume" in slides_pdf.headings and "AVL-Bäume" in slides_pdf.headings,
+        f"Expected cleaned German headings in slides, got {slides_pdf.headings}",
+    )
+
+    real_sig = extract_course_signals(slides_pdf.text, sheet_pdf.text, slide_count=slides_pdf.page_count)
+    _assert(real_sig.matched_algorithm == "bst_locate", f"Expected bst_locate, got {real_sig.matched_algorithm}")
+    _assert(any("Binary Search Trees" in t for t in real_sig.topics), f"Missing BST topic: {real_sig.topics}")
+    _assert(any("AVL Trees" in t for t in real_sig.topics), f"Missing AVL topic: {real_sig.topics}")
+    _assert(any("(a, b)-Trees" in t for t in real_sig.topics), f"Missing (a, b)-tree topic: {real_sig.topics}")
+    _assert(any("Binary Heaps" in t for t in real_sig.topics), f"Missing Heaps topic: {real_sig.topics}")
+    _assert(any(p.startswith("Aufgabe 7.") for p in real_sig.exercise_prompts), f"Missing Aufgabe prompts: {real_sig.exercise_prompts}")
+    _assert(
+        all(not p.lower().startswith("problemlos") and not p.lower().startswith("q2 =") for p in real_sig.exercise_prompts),
+        f"Exercise parser leaked prose/math noise: {real_sig.exercise_prompts}",
+    )
+
+    bst_pass = verify_counterexample("bst_locate", [3, 5, 10, 14, 19, 28], target=9)
+    _assert(bst_pass.passed_buggy_code and not bst_pass.bug_confirmed, "BST locate(9) must pass buggy code")
+    bst_break = verify_counterexample("bst_locate", [3, 5, 10, 14, 19, 28], target=10)
+    _assert(bst_break.actual_output == 14 and bst_break.reference_output == 10 and bst_break.bug_confirmed, "BST locate(10) must confirm bug")
+    bst_fix = verify_counterexample("bst_locate", [3, 5, 10, 14, 19, 28], target=10, run_fixed_version=True)
+    _assert(bst_fix.actual_output == 10 and bst_fix.passed_buggy_code, "Fixed BST locate(10) must return 10")
+
+    bst_trace_ok = grade_trace_mission(
+        [3, 5, 10, 14, 19, 28],
+        10,
+        [
+            TraceStepSubmission(left=0, right=5, mid=2, next_action="go_left"),
+            TraceStepSubmission(left=0, right=2, mid=1, next_action="go_right"),
+            TraceStepSubmission(left=2, right=2, mid=2, next_action="found"),
+        ],
+        algorithm="bst_locate",
+    )
+    _assert(bst_trace_ok[0] is True and bst_trace_ok[1] == 3, "BST trace steps must pass")
+
+    bst_patch_bad = grade_patch_mission(["t_init", "t_loop", "t_branch", "t_ret"], "cond_gt", algorithm="bst_locate")
+    bst_patch_ok = grade_patch_mission(["t_init", "t_loop", "t_branch", "t_ret"], "cond_ge", algorithm="bst_locate")
+    _assert(bst_patch_bad[0] is False and bst_patch_ok[0] is True, "BST patch guard checks failed")
+
+    teach_bad = grade_teach_mission("binary_search", "opt_lt_safe", "Maybe loop forever?")
+    teach_ok = grade_teach_mission(
+        "binary_search",
+        "opt_le_check",
+        "When left == right one single element remains to check; mid + 1 shrinks it so the loop stops cleanly.",
+    )
+    teach_bst_ok = grade_teach_mission(
+        "bst_locate",
+        "opt_ge_left",
+        "By k1 <= k < k2 left invariant, exact splitter keys stay in the left subtree so locate does not miss leaf 10.",
+    )
+    _assert(not teach_bad[0] and teach_ok[0] and teach_bst_ok[0], "Deterministic Teach Alex concept grader failed")
+    print("[PASS] Deterministic PDF/TXT parser, TUM demo PDFs, BST locate, and Mission 1-3 Python graders")
 
 
 def test_memory_api_persistence_and_reset() -> None:
@@ -377,7 +444,7 @@ def test_memory_api_persistence_and_reset() -> None:
             _assert(m_week1[0]["mission_id"] == "mission_1_trace" and m_week1[0]["status"] == "unlocked" and not m_week1[0]["locked"], "Mission 1 must start unlocked")
             _assert(m_week1[0]["trace_puzzle"] is not None, "Mission 1 must embed trace_puzzle")
             _assert(m_week1[1]["mission_id"] == "mission_2_patch" and m_week1[1]["locked"] and m_week1[1]["patch_puzzle"] is not None, "Mission 2 must start locked with patch_puzzle")
-            _assert(m_week1[2]["mission_id"] == "mission_3_teach_alex" and m_week1[2]["locked"], "Mission 3 must start locked")
+            _assert(m_week1[2]["mission_id"] == "mission_3_teach_alex" and m_week1[2]["locked"] and m_week1[2]["teach_puzzle"] is not None, "Mission 3 must start locked with teach_puzzle")
             _assert(m_week1[3]["mission_id"] == "mission_4_dreamer_boss" and m_week1[3]["locked"], "Mission 4 must start locked")
             _assert(rm_init["dreamer_flaw_choice"]["source"] == "initial_profile", "Expected initial_profile flaw source")
 
@@ -445,7 +512,48 @@ def test_memory_api_persistence_and_reset() -> None:
             _assert(m2_ok["monster_distance"] == 75, f"Expected monster_distance=75 after patch pass, got {m2_ok['monster_distance']}")
             _assert("mission_3_teach_alex" in m2_ok["unlocked_missions"], "Mission 3 must unlock after Mission 2 pass")
 
-            # 1. Start student_a Path A session (Mission 3 Teach Alex)
+            # 0d. Mission 3 (Teach Alex Concept): misconception lowers distance, clear proof unlocks Mission 4 Boss
+            st_m3_bad, _, m3_bad = _http_request(
+                base_url,
+                "POST",
+                "/mission/teach",
+                payload={
+                    "learner_id": "student_a",
+                    "selected_option_id": "opt_lt_safe",
+                    "student_explanation": "I think equal pointers always cause an infinite loop.",
+                    "demo_mode": True,
+                },
+            )
+            _assert(st_m3_bad == 200 and m3_bad["passed"] is False and not m3_bad["option_correct"], "Misconception choice should fail")
+            _assert(m3_bad["monster_distance"] == 65, f"Expected monster_distance=65 after Teach fail, got {m3_bad['monster_distance']}")
+            _assert(m3_bad["peer_response"]["stance"] == "reinforced_bug", "Wrong rule must return reinforced_bug stance")
+
+            st_m3_ok, _, m3_ok = _http_request(
+                base_url,
+                "POST",
+                "/mission/teach",
+                payload={
+                    "learner_id": "student_a",
+                    "selected_option_id": "opt_le_check",
+                    "student_explanation": "When left == right there is one single element left to check; mid + 1 shrinks bounds so the loop stops cleanly.",
+                    "demo_mode": True,
+                },
+            )
+            _assert(st_m3_ok == 200 and m3_ok["passed"] is True, "Valid concept teaching must pass")
+            _assert(m3_ok["monster_distance"] == 80, f"Expected monster_distance=80 after Teach pass, got {m3_ok['monster_distance']}")
+            _assert(m3_ok["peer_response"]["conceded"] is True and m3_ok["peer_response"]["stance"] == "convinced", "Alex must be convinced after valid Teach")
+            _assert("mission_4_dreamer_boss" in m3_ok["unlocked_missions"], "Mission 4 Boss must unlock after Mission 3 Teach")
+            _assert(
+                m3_ok["dreamer_flaw_choice"]["source"] == "cross_mission_mistakes"
+                and m3_ok["dreamer_flaw_choice"]["next_chapter_id"] == "chapter_2b_pushback_drill",
+                f"Expected Dreamer Boss selection from cross-mission misconception, got {m3_ok['dreamer_flaw_choice']}",
+            )
+
+            st_rm_mid, _, rm_mid = _http_request(base_url, "GET", "/learner/student_a/roadmap")
+            _assert(st_rm_mid == 200 and rm_mid["completion_pct"] == 75, f"Expected 75% before Boss, got {rm_mid['completion_pct']}")
+            _assert(rm_mid["weeks"][0]["missions"][3]["status"] == "unlocked", "Mission 4 Boss must be unlocked before finale")
+
+            # 1. Mission 4 Boss / Path A Escape Desk session (correct Alex's code + escape vault)
             st_start, _, start_a = _http_request(
                 base_url,
                 "POST",
@@ -532,7 +640,7 @@ def test_memory_api_persistence_and_reset() -> None:
             _assert(reloaded["session"]["counterexample_broken"] is True, "Reloaded state lost verifier progress")
             _assert(len(reloaded["step_logs"]) >= 5, "Reloaded step logs incomplete")
 
-            # Complete Path A pushback + Dreamer
+            # Complete Path A pushback (beats Mission 4 Boss -> escapes vault) + Dreamer
             st_pb, _, pb_resp = _http_request(
                 base_url,
                 "POST",
@@ -554,12 +662,12 @@ def test_memory_api_persistence_and_reset() -> None:
             )
             _assert(st_dr == 200, "Dream failed")
             _assert(
-                len(dr_resp["cross_mission_mistakes"]) >= 3,
-                f"Expected cross-mission mistakes from Missions 1-3, got {dr_resp['cross_mission_mistakes']}",
+                len(dr_resp["cross_mission_mistakes"]) >= 4,
+                f"Expected cross-mission mistakes from Missions 1-3 + wrong pin, got {dr_resp['cross_mission_mistakes']}",
             )
             _assert(
-                dr_resp["monster_distance"] == 87,
-                f"Expected monster_distance=87 after Mission 3 hold_firm, got {dr_resp['monster_distance']}",
+                dr_resp["monster_distance"] == 100,
+                f"Expected monster_distance=100 after escaping vault, got {dr_resp['monster_distance']}",
             )
 
             # 2. Check Performance Monitor GET /learner/student_a/progress
@@ -589,20 +697,18 @@ def test_memory_api_persistence_and_reset() -> None:
             m_a = rm_a["weeks"][0]["missions"]
             _assert(m_a[0]["status"] == "completed", "Mission 1 must be completed")
             _assert(m_a[1]["status"] == "completed", "Mission 2 must be completed")
-            _assert(m_a[2]["status"] == "completed", "Mission 3 (Teach Alex) must be completed after Path A")
-            _assert(
-                m_a[3]["status"] == "unlocked" and not m_a[3]["locked"],
-                "Mission 4 (Dreamer Boss) must unlock after Path A",
-            )
-            _assert(rm_a["completion_pct"] == 75, f"Expected 75% Week 1 completion, got {rm_a['completion_pct']}")
-            _assert(rm_a["monster_distance"] == 87, f"Expected roadmap monster_distance=87, got {rm_a['monster_distance']}")
+            _assert(m_a[2]["status"] == "completed", "Mission 3 (Teach Alex Concept) must be completed")
+            _assert(m_a[3]["status"] == "completed", "Mission 4 (Dreamer Boss) must be completed after escape")
+            _assert(rm_a["completion_pct"] == 100, f"Expected 100% Week 1 completion, got {rm_a['completion_pct']}")
+            _assert(rm_a["escaped_vault"] is True, "Expected escaped_vault=True")
+            _assert(rm_a["monster_distance"] == 100, f"Expected roadmap monster_distance=100, got {rm_a['monster_distance']}")
             _assert(
                 rm_a["dreamer_flaw_choice"]["source"] == "dreamer_history"
                 and rm_a["dreamer_flaw_choice"]["next_chapter_id"] == "chapter_2a_insertion_sort",
                 "Dreamer flaw choice must target chapter_2a_insertion_sort",
             )
             _assert(
-                len(rm_a["dreamer_flaw_choice"]["based_on_mistakes"]) >= 3,
+                len(rm_a["dreamer_flaw_choice"]["based_on_mistakes"]) >= 4,
                 "Dreamer flaw choice must retain cross-mission mistakes",
             )
 
@@ -760,20 +866,23 @@ def test_memory_api_persistence_and_reset() -> None:
             st_404_del, _, _ = _http_request(base_url, "DELETE", "/notes/unknown_student/note-1")
             _assert(st_404_del == 404, f"Expected 404 for unknown learner delete, got {st_404_del}")
 
-            # 7. Upload PDF slides + TXT exercise sheet -> generate 4-mission chapter & clear on reset
-            pdf_slides = _build_minimal_pdf(
-                "Week 2: Insertion Sort\nExercise 1: Check index j >= 0 boundary on sorted prefix."
-            )
+            # 7. Upload BOTH real TUM IN0007 PDFs -> generate 4-mission BST chapter, play all 4 doors, then reset
+            slides_bytes = (
+                REPO_ROOT / "content" / "demo_lectures" / "IN0007_Ch06_Suchstrukturen.pdf"
+            ).read_bytes()
+            sheet_bytes = (
+                REPO_ROOT / "content" / "demo_lectures" / "IN0007_Aufgabenblatt_07.pdf"
+            ).read_bytes()
             body_bytes, content_type = _multipart_form_body(
                 fields={
                     "learner_id": "student_a",
                     "week_label": "Week 2",
-                    "theme": "Escape the Glitch Vault",
+                    "theme": "Suchstrukturen Vault",
                     "demo_mode": "true",
                 },
                 files=[
-                    ("slides_file", "week2_slides.pdf", "application/pdf", pdf_slides),
-                    ("exercise_file", "sheet2.txt", "text/plain", b"Exercise 2: insertion_sort(arr) while j >= 0."),
+                    ("slides_file", "IN0007_Ch06_Suchstrukturen.pdf", "application/pdf", slides_bytes),
+                    ("exercise_file", "IN0007_Aufgabenblatt_07.pdf", "application/pdf", sheet_bytes),
                 ],
             )
             st_gen, _, gen_rec = _http_multipart_request(
@@ -781,11 +890,17 @@ def test_memory_api_persistence_and_reset() -> None:
             )
             _assert(st_gen == 200, f"POST /chapters/generate failed: {st_gen} {gen_rec}")
             _assert(
-                gen_rec["parsed_summary"]["matched_algorithm"] == "insertion_sort",
-                f"Expected insertion_sort match, got {gen_rec['parsed_summary']}",
+                gen_rec["parsed_summary"]["matched_algorithm"] == "bst_locate",
+                f"Expected bst_locate match, got {gen_rec['parsed_summary']}",
             )
+            _assert(
+                gen_rec["parsed_summary"]["slide_count"] == 104,
+                f"Expected 104 slide pages, got {gen_rec['parsed_summary']}",
+            )
+            _assert(gen_rec.get("teach_puzzle") is not None, "Generated chapter must include teach_puzzle")
             _assert(len(gen_rec["storyline"]["missions"]) == 4, "Generated chapter must have 4 missions")
 
+            gen_cid = gen_rec["chapter_id"]
             st_gen_list, _, gen_list = _http_request(
                 base_url, "GET", "/chapters/generated/student_a"
             )
@@ -800,6 +915,111 @@ def test_memory_api_persistence_and_reset() -> None:
                 not rm_gen["weeks"][1]["locked"] and len(rm_gen["weeks"][1]["missions"]) == 4,
                 "Generated Week 2 must unlock on roadmap with 4 missions",
             )
+            _assert(
+                rm_gen["weeks"][1]["missions"][2]["teach_puzzle"] is not None,
+                "Generated Week 2 Mission 3 must embed teach_puzzle",
+            )
+
+            # Play generated Week 2 Doors 1-4 (BST locate(k))
+            st_gt, _, gt = _http_request(
+                base_url,
+                "POST",
+                "/mission/trace",
+                payload={
+                    "learner_id": "student_a",
+                    "chapter_id": gen_cid,
+                    "steps": [
+                        {"left": 0, "right": 5, "mid": 2, "next_action": "go_left"},
+                        {"left": 0, "right": 2, "mid": 1, "next_action": "go_right"},
+                        {"left": 2, "right": 2, "mid": 2, "next_action": "found"},
+                    ],
+                },
+            )
+            _assert(st_gt == 200 and gt["passed"] is True, f"Generated BST Mission 1 trace failed: {gt}")
+
+            st_gp, _, gp = _http_request(
+                base_url,
+                "POST",
+                "/mission/patch",
+                payload={
+                    "learner_id": "student_a",
+                    "chapter_id": gen_cid,
+                    "ordered_block_ids": ["t_init", "t_loop", "t_branch", "t_ret"],
+                    "selected_condition_id": "cond_ge",
+                },
+            )
+            _assert(st_gp == 200 and gp["passed"] is True, f"Generated BST Mission 2 patch failed: {gp}")
+
+            st_gte, _, gte = _http_request(
+                base_url,
+                "POST",
+                "/mission/teach",
+                payload={
+                    "learner_id": "student_a",
+                    "chapter_id": gen_cid,
+                    "selected_option_id": "opt_ge_left",
+                    "student_explanation": "By k1 <= k < k2 left invariant, exact splitter keys stay in the left subtree so locate hits leaf 10.",
+                    "demo_mode": True,
+                },
+            )
+            _assert(st_gte == 200 and gte["passed"] is True, f"Generated BST Mission 3 teach failed: {gte}")
+
+            st_gb_start, _, gb_start = _http_request(
+                base_url,
+                "POST",
+                "/session/start",
+                payload={"learner_id": "student_a", "chapter_id": gen_cid},
+            )
+            _assert(
+                st_gb_start == 200 and gb_start["chapter"]["algorithm"] == "bst_locate",
+                f"Expected generated chapter to launch bst_locate Boss: {gb_start}",
+            )
+            gen_sid = gb_start["session"]["session_id"]
+            st_gb_pin, _, gb_pin = _http_request(
+                base_url,
+                "POST",
+                "/session/pin",
+                payload={
+                    "session_id": gen_sid,
+                    "line_number": 5,
+                    "concept_tool": "Boundary / Termination",
+                    "reason": "Line 5 uses > instead of >= so exact splitter 10 misses left subtree.",
+                    "demo_mode": True,
+                },
+            )
+            _assert(st_gb_pin == 200 and gb_pin["pin_correct"], "BST Boss pin line 5 failed")
+
+            st_gb_ver, _, gb_ver = _http_request(
+                base_url,
+                "POST",
+                "/session/verify",
+                payload={
+                    "session_id": gen_sid,
+                    "array": [3, 5, 10, 14, 19, 28],
+                    "target": 10,
+                    "demo_mode": True,
+                },
+            )
+            _assert(
+                st_gb_ver == 200
+                and gb_ver["verifier_result"]["bug_confirmed"]
+                and gb_ver["verifier_result"]["actual_output"] == 14
+                and gb_ver["verifier_result"]["reference_output"] == 10,
+                f"BST Boss verify target=10 must break 14 vs 10: {gb_ver}",
+            )
+
+            st_gb_pb, _, gb_pb = _http_request(
+                base_url,
+                "POST",
+                "/session/pushback",
+                payload={
+                    "session_id": gen_sid,
+                    "action": "hold_firm",
+                    "student_response": "Slide 12 rule k1 <= k < k2 puts equal keys in v.left.",
+                    "demo_mode": True,
+                },
+            )
+            _assert(st_gb_pb == 200 and gb_pb["room_unlocked"] is True, "BST Boss hold_firm failed")
 
             # Confirm learner reset clears generated chapters too
             _http_request(base_url, "POST", "/learner/student_a/reset")
@@ -811,7 +1031,7 @@ def test_memory_api_persistence_and_reset() -> None:
                 "Reset must clear generated chapters",
             )
 
-        print("[PASS] Memory-mode persistence, 4-mission arc, PDF upload generator, reset, and notes")
+        print("[PASS] Memory-mode persistence, 4-mission arc, Teach Concept, real TUM PDF BST Boss, reset, and notes")
     finally:
         main_module.STORE = original_store
         main_module.SESSIONS.clear()

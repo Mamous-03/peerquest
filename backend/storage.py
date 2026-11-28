@@ -214,6 +214,7 @@ class PeerQuestStore:
             "completed_missions": [],
             "mission_mistakes": [],
             "escaped_vault": False,
+            "boss_chapter_id": None,
             "updated_at_utc": utc_now_iso(),
         }
 

@@ -59,6 +59,8 @@ from backend.schemas import (
     StartSessionRequest,
     StartSessionResponse,
     StepLogEntry,
+    TeachMissionRequest,
+    TeachMissionResponse,
     TraceMissionRequest,
     TraceMissionResponse,
     VerifyRequest,
@@ -68,9 +70,11 @@ from backend.schemas import (
 from backend.storage import ENV_PATH, PeerQuestStore, utc_now_iso
 from backend.verifier import (
     build_patch_puzzle,
+    build_teach_puzzle,
     build_trace_puzzle,
     can_peer_concede,
     grade_patch_mission,
+    grade_teach_mission,
     grade_trace_mission,
     verify_counterexample,
 )
@@ -171,7 +175,162 @@ CHAPTER_ROADMAP_META: dict[str, dict[str, Any]] = {
         "mission_number": 4,
         "flaw_focus": "Early return on duplicates under peer pushback",
     },
+    "chapter_bst_locate": {
+        "week_number": 2,
+        "week_title": "Suchstrukturen: Binäre Suchbäume",
+        "mission_number": 4,
+        "flaw_focus": "Exact splitter key invariant k1 <= k < k2 in BST locate(k)",
+    },
 }
+
+GENERATED_BOSS_CHAPTERS: dict[str, dict[str, Any]] = {
+    "chapter_bst_locate": {
+        "chapter_id": "chapter_bst_locate",
+        "slug": "bst_locate_vault",
+        "aliases": ["bst_locate_vault", "bst_locate"],
+        "chapter_number": 4,
+        "title": "Boss Arena: External BST locate(k)",
+        "room_name": "Search Tree Gate",
+        "mission_brief": "Alex changed key >= target to key > target in external BST locate(k). Pin the line, prove an exact splitter fails, and defend k1 <= k < k2.",
+        "practical_example": "TUM IN0007 Slide 12 (Prof. Leis): locate(10) in [3, 5, 10, 14, 19, 28] must enter the left subtree at splitter 10, not jump right to 14.",
+        "unlock_condition": "Generated from Search Tree (Suchstrukturen) lecture slides",
+        "difficulty": "Generated Boss",
+        "algorithm": "bst_locate",
+        "requires_target": True,
+        "goal": "Return minimal key >= target in external BST sorted leaves, or -1 (infinity). Pin Alex's flawed splitter comparison.",
+        "alex_intro": "My external BST locate(k) returns 10 when searching for 9! Pin any bug and prove it with a breaking key.",
+        "mastery_skill_key": "Loop Invariant Discipline",
+        "code_lines": [
+            "def bst_locate(arr, target):",
+            "    left, right = 0, len(arr) - 1",
+            "    while left < right:",
+            "        mid = (left + right) // 2",
+            "        if arr[mid] > target:",
+            "            right = mid",
+            "        else:",
+            "            left = mid + 1",
+            "    return arr[left] if arr[left] >= target else -1",
+        ],
+        "bug_line": 5,
+        "fixed_line_text": "        if arr[mid] >= target:",
+        "bug_concept_tool": "Boundary / Termination",
+        "concept_tools": [
+            "Boundary / Termination",
+            "Missing Base Case",
+            "Wrong Formula",
+            "Logic / Comparison",
+            "Loop Invariant",
+        ],
+        "diagnosis_keywords": [
+            ">",
+            ">=",
+            "equal",
+            "exact",
+            "10",
+            "left",
+            "right",
+            "splitter",
+            "invariant",
+            "subtree",
+            "k1 <=",
+            "leaf",
+            "suchbaum",
+            "boundary",
+            "arr[mid]",
+        ],
+        "quick_reasons": {
+            "strong": "Line 5 uses strict arr[mid] > target, so exact splitter keys like target=10 branch right and return 14 instead of 10.",
+            "vague": "The comparison on line 5 skips equal splitter keys.",
+        },
+        "hint_ladder": [
+            {
+                "step": 1,
+                "kind": "narrow_lines",
+                "title": "Inspect the subtree split",
+                "text": "Read lines 4–8. Which subtree holds keys <= splitter arr[mid]?",
+            },
+            {
+                "step": 2,
+                "kind": "failing_test_hint",
+                "title": "Test an exact splitter key",
+                "text": "Run locate(10) on [3, 5, 10, 14, 19, 28]. Where does arr[mid] > 10 go?",
+            },
+            {
+                "step": 3,
+                "kind": "concept_card",
+                "title": "Keep k1 <= k < k2",
+                "text": "By TUM Slide 12, left subtree keys obey k1 <= key(v). Use `if arr[mid] >= target:` so exact matches go left.",
+            },
+        ],
+        "presets": [
+            {
+                "label": "arr=[3,5,10,14,19,28], target=9 (Passes)",
+                "array": [3, 5, 10, 14, 19, 28],
+                "target": 9,
+                "expected_to_break": False,
+            },
+            {
+                "label": "arr=[3,5,10,14,19,28], target=10 (Breaks — exact splitter)",
+                "array": [3, 5, 10, 14, 19, 28],
+                "target": 10,
+                "expected_to_break": True,
+            },
+            {
+                "label": "arr=[3,5,10,14,19,28], target=3 (Passes)",
+                "array": [3, 5, 10, 14, 19, 28],
+                "target": 3,
+                "expected_to_break": False,
+            },
+        ],
+        "pushback_defense": {
+            "excuse_quote": "Wait — in an external BST, shouldn't exact matches like key == target jump right just like > splitters? Keeping > looks cleaner!",
+            "defense_theme": "External BST invariant k1 <= key(v) < k2 (left subtree includes equality)",
+            "options": [
+                {
+                    "action": "hold_firm",
+                    "badge": "Path A · Hold Firm",
+                    "title": "Cite k1 <= k < k2 left-inclusive invariant",
+                    "sample_reply": "In external BSTs, left subtree holds k1 <= key(v) and right holds strictly greater k2 > key(v). When target == key(v), locate(target) must branch left with >= so it lands on leaf 10 and still halves [left..right].",
+                },
+                {
+                    "action": "fold_to_peer",
+                    "badge": "Path B · Fold to Peer",
+                    "title": "Agree that > should handle equality on the right",
+                    "sample_reply": "Okay, keep arr[mid] > target and assume equal keys belong on the right.",
+                },
+                {
+                    "action": "surface_guess",
+                    "badge": "Path B · Surface Guess",
+                    "title": "Tell Alex to swap > to >= without citing the tree invariant",
+                    "sample_reply": "Just use >= instead of >. It passed target=10 so leave it.",
+                },
+            ],
+        },
+    }
+}
+
+
+def _boss_chapter_id_for_algorithm(algorithm: str) -> str:
+    """Map an algorithm identifier to its playable Boss chapter template ID."""
+    mapping = {
+        "bst_locate": "chapter_bst_locate",
+        "insertion_sort": "chapter_2a_insertion_sort",
+        "binary_search_first_occurrence": "chapter_2b_pushback_drill",
+        "binary_search": "chapter_1_binary_search",
+    }
+    return mapping.get(algorithm, "chapter_1_binary_search")
+
+
+def _get_chapter_by_id(chapter_id: str) -> dict[str, Any]:
+    """Return raw chapter config from QUEST_PACK or generated Boss templates."""
+    if chapter_id in QUEST_PACK["chapters_by_id"]:
+        return QUEST_PACK["chapters_by_id"][chapter_id]
+    if chapter_id in GENERATED_BOSS_CHAPTERS:
+        return GENERATED_BOSS_CHAPTERS[chapter_id]
+    raise HTTPException(
+        status_code=404,
+        detail=f"Unknown chapter '{chapter_id}'. Call GET /chapters for valid IDs.",
+    )
 
 
 def _to_public_chapter(chapter: dict[str, Any]) -> PublicChapterSchema:
@@ -217,15 +376,37 @@ def _to_profile_summary(profile: dict[str, Any]) -> LearnerProfileSummarySchema:
     )
 
 
-def _resolve_chapter(chapter_key: str) -> dict[str, Any]:
-    """Resolve canonical chapter_id or slug/alias, or raise HTTP 404."""
-    canonical = QUEST_PACK["alias_map"].get(chapter_key.strip())
-    if canonical is None:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Unknown chapter '{chapter_key}'. Call GET /chapters for valid IDs.",
-        )
-    return QUEST_PACK["chapters_by_id"][canonical]
+def _resolve_chapter(
+    chapter_key: str, learner_id: Optional[str] = None
+) -> dict[str, Any]:
+    """Resolve chapters.json, generated Boss templates, or stored generated chapter IDs."""
+    cleaned = chapter_key.strip()
+    canonical = QUEST_PACK["alias_map"].get(cleaned)
+    if canonical is not None:
+        return QUEST_PACK["chapters_by_id"][canonical]
+
+    for boss_ch in GENERATED_BOSS_CHAPTERS.values():
+        if cleaned == boss_ch["chapter_id"] or cleaned == boss_ch["slug"] or cleaned in boss_ch.get("aliases", []):
+            return boss_ch
+
+    candidate_learners = (
+        [learner_id.strip()]
+        if learner_id
+        else [p["learner_id"] for p in QUEST_PACK["profiles"]]
+    )
+    for lid in candidate_learners:
+        for gen_item in STORE.list_generated_chapters(lid, limit=10):
+            if gen_item.get("chapter_id") == cleaned:
+                algo = (
+                    gen_item.get("parsed_summary", {}).get("matched_algorithm")
+                    or "binary_search"
+                )
+                return _get_chapter_by_id(_boss_chapter_id_for_algorithm(algo))
+
+    raise HTTPException(
+        status_code=404,
+        detail=f"Unknown chapter '{chapter_key}'. Call GET /chapters for valid IDs.",
+    )
 
 
 def _resolve_profile(learner_id: str) -> dict[str, Any]:
@@ -269,6 +450,124 @@ def _ensure_mission_fields(learner_profile: dict[str, Any]) -> None:
     learner_profile.setdefault("completed_missions", [])
     learner_profile.setdefault("mission_mistakes", [])
     learner_profile.setdefault("escaped_vault", False)
+    learner_profile.setdefault("boss_chapter_id", None)
+
+
+def _resolve_chapter_optional(
+    chapter_key: str, learner_id: Optional[str] = None
+) -> Optional[dict[str, Any]]:
+    """Resolve a chapter config or return None without raising HTTPException."""
+    try:
+        return _resolve_chapter(chapter_key, learner_id=learner_id)
+    except HTTPException:
+        return None
+
+
+def _choose_boss_chapter_for_learner(
+    learner_profile: dict[str, Any],
+    recent_dreams: list[Any],
+    profile: dict[str, Any],
+) -> tuple[str, DreamerFlawChoiceSchema]:
+    """Select the Mission 4 Boss Flaw from Dreamer history or Missions 1-3 mistakes."""
+    cross_mission_mistakes = list(learner_profile.get("mission_mistakes") or [])
+    active_blind_spots = list(learner_profile.get("active_blind_spots") or [])
+    pushback_outcomes = dict(learner_profile.get("pushback_outcomes") or {})
+    total_false_positives = int(learner_profile.get("total_false_positives", 0))
+    completed_missions = set(learner_profile.get("completed_missions") or [])
+
+    if recent_dreams:
+        latest_bp = recent_dreams[0].blueprint
+        next_cid = latest_bp.unlocked_chapter_id
+        next_meta = CHAPTER_ROADMAP_META.get(next_cid, {})
+        mistakes: list[str] = list(cross_mission_mistakes)
+        for spot in active_blind_spots:
+            label = f"Active blind spot: {spot}"
+            if label not in mistakes:
+                mistakes.append(label)
+        for item in latest_bp.pruned_logs[:2]:
+            if item.original_text not in mistakes:
+                mistakes.append(item.original_text)
+        if total_false_positives > 0:
+            fp_note = f"{total_false_positives} false-positive line pins logged"
+            if fp_note not in mistakes:
+                mistakes.append(fp_note)
+        if int(pushback_outcomes.get("fold_to_peer", 0)) > 0:
+            mistakes.append("Folded under AI peer pushback")
+        if int(pushback_outcomes.get("surface_guess", 0)) > 0:
+            mistakes.append("Gave surface guess without termination proof")
+        if not mistakes:
+            mistakes.append("Previous missions completed with verified proofs")
+
+        return next_cid, DreamerFlawChoiceSchema(
+            next_chapter_id=next_cid,
+            next_chapter_slug=latest_bp.unlocked_chapter_slug,
+            next_chapter_title=latest_bp.next_chapter_title,
+            chosen_flaw_focus=str(
+                next_meta.get("flaw_focus", "Algorithm boundary check")
+            ),
+            reason=latest_bp.rationale[:400],
+            based_on_mistakes=mistakes[:6],
+            source="dreamer_history",
+        )
+
+    if "mission_3_teach_alex" in completed_missions:
+        mistakes = list(cross_mission_mistakes)
+        for spot in active_blind_spots:
+            label = f"Active blind spot: {spot}"
+            if label not in mistakes:
+                mistakes.append(label)
+        joined = " ".join(mistakes).lower()
+        if "misconception" in joined or "sycophancy" in joined or "sycophancy" in active_blind_spots:
+            boss_cid = "chapter_2b_pushback_drill"
+            reason = (
+                f"Dreamer spotted a concept or pushback trap in Missions 1-3 and crafted Alex's duplicate bug for {profile['display_name']}."
+            )
+        elif mistakes:
+            boss_cid = "chapter_1_binary_search"
+            reason = (
+                f"Dreamer gathered {len(mistakes)} mistake(s) across Missions 1-3 and placed the boundary trap inside Alex's Boss code."
+            )
+        else:
+            boss_cid = "chapter_2a_insertion_sort"
+            reason = (
+                f"{profile['display_name']} cleared Missions 1 to 3 cleanly. Dreamer escalated Alex's Boss code to Insertion Sort Gate."
+            )
+        boss_ch = _get_chapter_by_id(boss_cid)
+        boss_meta = CHAPTER_ROADMAP_META.get(boss_cid, {})
+        based_on = mistakes[:6] if mistakes else [
+            "Cleared Missions 1 to 3 with zero mistakes — escalated to Transfer Boss"
+        ]
+        return boss_cid, DreamerFlawChoiceSchema(
+            next_chapter_id=boss_ch["chapter_id"],
+            next_chapter_slug=boss_ch["slug"],
+            next_chapter_title=boss_ch["title"],
+            chosen_flaw_focus=str(
+                boss_meta.get("flaw_focus", boss_ch["mastery_skill_key"])
+            ),
+            reason=reason[:400],
+            based_on_mistakes=based_on,
+            source="cross_mission_mistakes",
+        )
+
+    ch1 = QUEST_PACK["chapters_by_id"]["chapter_1_binary_search"]
+    ch1_meta = CHAPTER_ROADMAP_META["chapter_1_binary_search"]
+    mistakes_init = list(cross_mission_mistakes)
+    for item in profile.get("seeded_noisy_logs", [])[:2]:
+        if item["text"] not in mistakes_init:
+            mistakes_init.append(item["text"])
+    if not mistakes_init:
+        mistakes_init = ["New learner profile: clear Missions 1 to 3 first"]
+    return ch1["chapter_id"], DreamerFlawChoiceSchema(
+        next_chapter_id=ch1["chapter_id"],
+        next_chapter_slug=ch1["slug"],
+        next_chapter_title=ch1["title"],
+        chosen_flaw_focus=str(ch1_meta["flaw_focus"]),
+        reason=(
+            f"Starter flaw selected for {profile['display_name']}. Clear Missions 1 to 3 so Dreamer builds Alex's custom Boss code."
+        ),
+        based_on_mistakes=mistakes_init[:6],
+        source="initial_profile",
+    )
 
 
 def _record_mission_mistake(
@@ -454,9 +753,9 @@ def list_chapters() -> ChaptersResponse:
 
 @app.post("/session/start", response_model=StartSessionResponse, tags=["Session"])
 def start_session(req: StartSessionRequest) -> StartSessionResponse:
-    """Start a Chapter 1 or Chapter 2 Escape Desk session for a learner profile."""
+    """Start a Mission 4 / Escape Desk session (Chapter 1, Chapter 2, BST Boss, or generated chapter)."""
     profile = _resolve_profile(req.learner_id)
-    chapter = _resolve_chapter(req.chapter_id)
+    chapter = _resolve_chapter(req.chapter_id, learner_id=profile["learner_id"])
     learner_profile = _get_or_init_learner_profile(profile, persist_if_missing=True)
     session_id = f"sess-{uuid.uuid4().hex[:10]}"
 
@@ -518,7 +817,7 @@ def start_session(req: StartSessionRequest) -> StartSessionResponse:
 def get_session(session_id: str) -> SessionDetailResponse:
     """Return full session state and structured step logs for a session."""
     record = _get_session_record(session_id)
-    chapter = QUEST_PACK["chapters_by_id"][record.chapter_id]
+    chapter = _get_chapter_by_id(record.chapter_id)
     profile = QUEST_PACK["profiles_by_id"][record.learner_id]
     return SessionDetailResponse(
         session=record.state,
@@ -533,7 +832,7 @@ def submit_pin(req: PinRequest) -> PinResponse:
     """Drop a Red Pin on a code line with a Concept Tool tag and reason."""
     record = _get_session_record(req.session_id)
     state = record.state
-    chapter = QUEST_PACK["chapters_by_id"][record.chapter_id]
+    chapter = _get_chapter_by_id(record.chapter_id)
 
     if state.code_fixed:
         raise HTTPException(
@@ -680,7 +979,7 @@ def run_verifier(req: VerifyRequest) -> VerifyResponse:
     """Execute a student counterexample in the deterministic Python Code Verifier."""
     record = _get_session_record(req.session_id)
     state = record.state
-    chapter = QUEST_PACK["chapters_by_id"][record.chapter_id]
+    chapter = _get_chapter_by_id(record.chapter_id)
 
     if not state.pin_verified:
         raise HTTPException(
@@ -879,7 +1178,7 @@ def resolve_pushback(req: PushbackRequest) -> PushbackResponse:
     """Resolve Step 4 AI peer pushback via Path A (hold_firm) or Path B (fold_to_peer)."""
     record = _get_session_record(req.session_id)
     state = record.state
-    chapter = QUEST_PACK["chapters_by_id"][record.chapter_id]
+    chapter = _get_chapter_by_id(record.chapter_id)
 
     if not state.counterexample_broken:
         raise HTTPException(
@@ -1029,16 +1328,16 @@ def resolve_pushback(req: PushbackRequest) -> PushbackResponse:
         if record.chapter_id not in completed:
             completed.append(record.chapter_id)
         learner_profile["completed_chapters"] = completed
-        learner_profile["monster_distance"] = _clamp_monster_distance(
-            int(learner_profile.get("monster_distance", 65)) + 20
-        )
-        if record.chapter_id == "chapter_1_binary_search":
-            _mark_mission_completed(learner_profile, "mission_3_teach_alex")
-            _mark_mission_unlocked(learner_profile, "mission_4_dreamer_boss")
-        else:
+        if "mission_3_teach_alex" in (learner_profile.get("completed_missions") or []) or record.chapter_id != "chapter_1_binary_search":
             _mark_mission_completed(learner_profile, "mission_4_dreamer_boss")
             learner_profile["escaped_vault"] = True
             learner_profile["monster_distance"] = 100
+        else:
+            learner_profile["monster_distance"] = _clamp_monster_distance(
+                int(learner_profile.get("monster_distance", 65)) + 20
+            )
+            _mark_mission_completed(learner_profile, "mission_3_teach_alex")
+            _mark_mission_unlocked(learner_profile, "mission_4_dreamer_boss")
     elif req.action == "fold_to_peer":
         _record_mission_mistake(
             learner_profile,
@@ -1072,7 +1371,7 @@ def reveal_next_hint(req: HintRequest) -> HintResponse:
     """Return the next step of the 3-step Hint Ladder (narrow lines -> failing test -> concept card)."""
     record = _get_session_record(req.session_id)
     state = record.state
-    chapter = QUEST_PACK["chapters_by_id"][record.chapter_id]
+    chapter = _get_chapter_by_id(record.chapter_id)
 
     hints = [HintStepSchema(**item) for item in chapter["hint_ladder"]]
     prev_hints = state.hints_revealed
@@ -1113,7 +1412,7 @@ def run_dream_consolidation(req: DreamRequest) -> DreamResponse:
     """Run 4-stage offline Dreamer consolidation across Missions 1-3 and unlock Mission 4 Boss."""
     record = _get_session_record(req.session_id)
     state = record.state
-    current_chapter = QUEST_PACK["chapters_by_id"][record.chapter_id]
+    current_chapter = _get_chapter_by_id(record.chapter_id)
     profile = QUEST_PACK["profiles_by_id"][record.learner_id]
     learner_profile = _get_or_init_learner_profile(profile, persist_if_missing=True)
     _ensure_mission_fields(learner_profile)
@@ -1193,7 +1492,7 @@ def run_dream_consolidation(req: DreamRequest) -> DreamResponse:
             )
         ]
 
-    unlocked_chapter_raw = QUEST_PACK["chapters_by_id"][unlocked_chapter_id]
+    unlocked_chapter_raw = _get_chapter_by_id(unlocked_chapter_id)
     blueprint, ai_source, model_id = BEDROCK_CLIENT.generate_dream_blueprint(
         learner_name=profile["display_name"],
         current_chapter_title=current_chapter["title"],
@@ -1462,7 +1761,7 @@ def chat_with_peer(req: PeerChatRequest) -> PeerChatResponse:
     """Discuss the current mission code with AI peer Alex under strict guardrails."""
     record = _get_session_record(req.session_id)
     state = record.state
-    chapter = QUEST_PACK["chapters_by_id"][record.chapter_id]
+    chapter = _get_chapter_by_id(record.chapter_id)
 
     clean_msg = req.student_message.strip()
     if len(clean_msg) < 2:
@@ -1515,12 +1814,8 @@ def get_learner_roadmap(learner_id: str) -> LearnerRoadmapResponse:
         learner_profile.get("unlocked_missions") or ["mission_1_trace"]
     )
     completed_missions = set(learner_profile.get("completed_missions") or [])
-    cross_mission_mistakes = list(learner_profile.get("mission_mistakes") or [])
     monster_distance = int(learner_profile.get("monster_distance", 65))
     escaped_vault = bool(learner_profile.get("escaped_vault", False))
-    active_blind_spots = list(learner_profile.get("active_blind_spots") or [])
-    pushback_outcomes = dict(learner_profile.get("pushback_outcomes") or {})
-    total_false_positives = int(learner_profile.get("total_false_positives", 0))
 
     recent_dreams = STORE.list_dream_history(canonical_id, limit=5)
     generated_records = [
@@ -1529,12 +1824,10 @@ def get_learner_roadmap(learner_id: str) -> LearnerRoadmapResponse:
     ]
 
     ch1 = QUEST_PACK["chapters_by_id"]["chapter_1_binary_search"]
-    boss_cid = (
-        recent_dreams[0].blueprint.unlocked_chapter_id
-        if recent_dreams
-        else "chapter_2a_insertion_sort"
+    boss_cid, dreamer_flaw_choice = _choose_boss_chapter_for_learner(
+        learner_profile, recent_dreams, profile
     )
-    boss_ch = QUEST_PACK["chapters_by_id"][boss_cid]
+    boss_ch = _get_chapter_by_id(boss_cid)
 
     def _status_for(mission_id: str) -> str:
         if mission_id in completed_missions:
@@ -1591,16 +1884,17 @@ def get_learner_roadmap(learner_id: str) -> LearnerRoadmapResponse:
             chapter_id=ch1["chapter_id"],
             slug=ch1["slug"],
             mission_number=3,
-            title="Door 3: Outsmart Alex's Draft",
-            room_name=ch1["room_name"],
-            difficulty=ch1["difficulty"],
+            title="Door 3: Teach Alex the Concept",
+            room_name="Gate 3 · Concept Desk",
+            difficulty="Step 3",
             status=m3_status,  # type: ignore[arg-type]
             locked=m3_status == "locked",
             unlock_condition="Pass Mission 2 (Bridge Patch)",
-            story_beat="Alex insists his draft has no bug. Pin his flaw, break it with a test, and hold firm.",
-            mission_brief=ch1.get("mission_brief"),
+            story_beat="Alex misunderstands why left <= right stops cleanly. Pick the true invariant and explain why it holds.",
+            mission_brief="Choose the valid concept rule and teach Alex why the edge case needs it.",
             practical_example=ch1.get("practical_example"),
             flaw_focus=str(CHAPTER_ROADMAP_META["chapter_1_binary_search"]["flaw_focus"]),
+            teach_puzzle=build_teach_puzzle("mission_3_teach_alex", "binary_search"),
         ),
         RoadmapMissionSchema(
             mission_id="mission_4_dreamer_boss",
@@ -1608,13 +1902,13 @@ def get_learner_roadmap(learner_id: str) -> LearnerRoadmapResponse:
             chapter_id=boss_ch["chapter_id"],
             slug=boss_ch["slug"],
             mission_number=4,
-            title=f"Door 4: Dreamer Boss ({boss_ch['room_name']})",
+            title=f"Door 4: Correct Alex's Boss Bug ({boss_ch['room_name']})",
             room_name=boss_ch["room_name"],
             difficulty="Boss Flaw",
             status=m4_status,  # type: ignore[arg-type]
             locked=m4_status == "locked",
-            unlock_condition="Clear Mission 3 and run Dream Cycle",
-            story_beat="Dreamer forged this final door from all mistakes gathered in Missions 1 to 3.",
+            unlock_condition="Clear Mission 3 (Teach Alex)",
+            story_beat="Dreamer injected your weak spot into Alex's code. Pin his bug, break it in Python, and hold firm to escape.",
             mission_brief=boss_ch.get("mission_brief"),
             practical_example=boss_ch.get("practical_example"),
             flaw_focus=str(
@@ -1636,7 +1930,7 @@ def get_learner_roadmap(learner_id: str) -> LearnerRoadmapResponse:
         RoadmapWeekSchema(
             week_number=1,
             title="Week 1: Escape the Glitch Vault",
-            subtitle="4-mission monster escape (Trace -> Patch -> Teach Alex -> Dreamer Boss)",
+            subtitle="4-mission monster escape (Trace -> Patch -> Teach Alex Concept -> Dreamer Boss Code)",
             status=week1_status,  # type: ignore[arg-type]
             locked=False,
             coming_soon=False,
@@ -1646,12 +1940,18 @@ def get_learner_roadmap(learner_id: str) -> LearnerRoadmapResponse:
 
     for idx, gen in enumerate(generated_records, start=2):
         algo = gen.parsed_summary.matched_algorithm
+        boss_template_id = _boss_chapter_id_for_algorithm(algo)
+        boss_template = _get_chapter_by_id(boss_template_id)
         gen_missions = [
             RoadmapMissionSchema(
                 mission_id=plan.mission_id,
                 mission_type=plan.mission_type,
                 chapter_id=gen.chapter_id,
-                slug=gen.chapter_id,
+                slug=(
+                    boss_template["slug"]
+                    if plan.mission_type == "dreamer_boss"
+                    else gen.chapter_id
+                ),
                 mission_number=plan.mission_number,
                 title=plan.title,
                 room_name=gen.storyline.storyline_title,
@@ -1660,11 +1960,20 @@ def get_learner_roadmap(learner_id: str) -> LearnerRoadmapResponse:
                 locked=False,
                 unlock_condition=f"Generated from {gen.parsed_summary.slides_filename}",
                 story_beat=plan.story_beat,
-                mission_brief=plan.objective,
+                mission_brief=(
+                    boss_template.get("mission_brief")
+                    if plan.mission_type == "dreamer_boss"
+                    else plan.objective
+                ),
                 practical_example=", ".join(gen.parsed_summary.extracted_topics[:3]),
                 flaw_focus=f"Algorithm practice ({algo})",
                 trace_puzzle=gen.trace_puzzle if plan.mission_type == "trace" else None,
                 patch_puzzle=gen.patch_puzzle if plan.mission_type == "patch" else None,
+                teach_puzzle=(
+                    (gen.teach_puzzle or build_teach_puzzle("mission_3_teach_alex", algo))
+                    if plan.mission_type == "teach_alex"
+                    else None
+                ),
             )
             for plan in gen.storyline.missions
         ]
@@ -1699,60 +2008,6 @@ def get_learner_roadmap(learner_id: str) -> LearnerRoadmapResponse:
             )
         )
 
-    if recent_dreams:
-        latest_bp = recent_dreams[0].blueprint
-        next_cid = latest_bp.unlocked_chapter_id
-        next_meta = CHAPTER_ROADMAP_META.get(next_cid, {})
-        mistakes: list[str] = list(cross_mission_mistakes)
-        for spot in active_blind_spots:
-            label = f"Active blind spot: {spot}"
-            if label not in mistakes:
-                mistakes.append(label)
-        for item in latest_bp.pruned_logs[:2]:
-            if item.original_text not in mistakes:
-                mistakes.append(item.original_text)
-        if total_false_positives > 0:
-            fp_note = f"{total_false_positives} false-positive line pins logged"
-            if fp_note not in mistakes:
-                mistakes.append(fp_note)
-        if int(pushback_outcomes.get("fold_to_peer", 0)) > 0:
-            mistakes.append("Folded under AI peer pushback")
-        if int(pushback_outcomes.get("surface_guess", 0)) > 0:
-            mistakes.append("Gave surface guess without termination proof")
-        if not mistakes:
-            mistakes.append("Previous missions completed with verified proofs")
-
-        dreamer_flaw_choice = DreamerFlawChoiceSchema(
-            next_chapter_id=next_cid,
-            next_chapter_slug=latest_bp.unlocked_chapter_slug,
-            next_chapter_title=latest_bp.next_chapter_title,
-            chosen_flaw_focus=str(
-                next_meta.get("flaw_focus", "Algorithm boundary check")
-            ),
-            reason=latest_bp.rationale[:400],
-            based_on_mistakes=mistakes[:6],
-            source="dreamer_history",
-        )
-    else:
-        ch1_meta = CHAPTER_ROADMAP_META["chapter_1_binary_search"]
-        mistakes_init = list(cross_mission_mistakes)
-        for item in profile.get("seeded_noisy_logs", [])[:2]:
-            if item["text"] not in mistakes_init:
-                mistakes_init.append(item["text"])
-        if not mistakes_init:
-            mistakes_init = ["New learner profile: clear Missions 1 to 3 first"]
-        dreamer_flaw_choice = DreamerFlawChoiceSchema(
-            next_chapter_id=ch1["chapter_id"],
-            next_chapter_slug=ch1["slug"],
-            next_chapter_title=ch1["title"],
-            chosen_flaw_focus=str(ch1_meta["flaw_focus"]),
-            reason=(
-                f"Starter flaw selected for {profile['display_name']}. Clear Missions 1 to 3 so Dreamer builds your custom Boss Flaw."
-            ),
-            based_on_mistakes=mistakes_init[:6],
-            source="initial_profile",
-        )
-
     return LearnerRoadmapResponse(
         course=QUEST_PACK["course"],
         learner=_to_profile_summary(profile),
@@ -1779,7 +2034,7 @@ def submit_trace_mission(req: TraceMissionRequest) -> TraceMissionResponse:
     learner_profile = _get_or_init_learner_profile(profile, persist_if_missing=True)
     _ensure_mission_fields(learner_profile)
 
-    chapter = QUEST_PACK["chapters_by_id"].get(req.chapter_id.strip())
+    chapter = _resolve_chapter_optional(req.chapter_id, learner_id=canonical_id)
     algorithm = chapter["algorithm"] if chapter else "binary_search"
 
     try:
@@ -1793,7 +2048,7 @@ def submit_trace_mission(req: TraceMissionRequest) -> TraceMissionResponse:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     passed, correct_count, total_steps, step_results, mistakes = grade_trace_mission(
-        puzzle.array, puzzle.target, req.steps
+        puzzle.array, puzzle.target, req.steps, algorithm=algorithm
     )
 
     if passed:
@@ -1843,7 +2098,7 @@ def submit_patch_mission(req: PatchMissionRequest) -> PatchMissionResponse:
     learner_profile = _get_or_init_learner_profile(profile, persist_if_missing=True)
     _ensure_mission_fields(learner_profile)
 
-    chapter = QUEST_PACK["chapters_by_id"].get(req.chapter_id.strip())
+    chapter = _resolve_chapter_optional(req.chapter_id, learner_id=canonical_id)
     algorithm = chapter["algorithm"] if chapter else "binary_search"
 
     passed, order_correct, condition_correct, test_results, mistakes = (
@@ -1887,6 +2142,87 @@ def submit_patch_mission(req: PatchMissionRequest) -> PatchMissionResponse:
         unlocked_missions=list(learner_profile["unlocked_missions"]),
         completed_missions=list(learner_profile["completed_missions"]),
         next_mission_id=next_mission_id,
+        story_feedback=story_feedback,
+    )
+
+
+@app.post("/mission/teach", response_model=TeachMissionResponse, tags=["Missions"])
+def submit_teach_mission(req: TeachMissionRequest) -> TeachMissionResponse:
+    """Grade Mission 3 (Teach Alex the Concept) and prepare Dreamer's Mission 4 Boss flaw."""
+    clean_explanation = req.student_explanation.strip()
+    if len(clean_explanation) < 5:
+        raise HTTPException(
+            status_code=422,
+            detail="student_explanation must contain at least 5 non-whitespace characters.",
+        )
+
+    profile = _resolve_profile(req.learner_id)
+    canonical_id = profile["learner_id"]
+    learner_profile = _get_or_init_learner_profile(profile, persist_if_missing=True)
+    _ensure_mission_fields(learner_profile)
+
+    chapter = _resolve_chapter_optional(req.chapter_id, learner_id=canonical_id)
+    algorithm = chapter["algorithm"] if chapter else "binary_search"
+    puzzle = build_teach_puzzle(mission_id=req.mission_id, algorithm=algorithm)
+
+    passed, option_correct, explanation_clear, matched_concepts, mistakes = (
+        grade_teach_mission(algorithm, req.selected_option_id, clean_explanation)
+    )
+    peer_response, ai_source, model_id = BEDROCK_CLIENT.generate_teach_reaction(
+        concept_title=puzzle.concept_title,
+        alex_question=puzzle.alex_question,
+        student_explanation=clean_explanation,
+        passed=passed,
+        option_correct=option_correct,
+        matched_concepts=matched_concepts,
+        demo_mode=req.demo_mode,
+    )
+
+    flaw_choice: Optional[DreamerFlawChoiceSchema] = None
+    if passed:
+        _mark_mission_completed(learner_profile, "mission_3_teach_alex")
+        _mark_mission_unlocked(learner_profile, "mission_4_dreamer_boss")
+        learner_profile["monster_distance"] = _clamp_monster_distance(
+            int(learner_profile.get("monster_distance", 65)) + 15
+        )
+        recent_dreams = STORE.list_dream_history(canonical_id, limit=5)
+        boss_cid, flaw_choice = _choose_boss_chapter_for_learner(
+            learner_profile, recent_dreams, profile
+        )
+        learner_profile["boss_chapter_id"] = boss_cid
+        next_mission_id: Optional[str] = "mission_4_dreamer_boss"
+        story_feedback = (
+            f"Door 3 unlocked! You taught Alex cleanly. Dreamer loaded Alex's Mission 4 Boss: {flaw_choice.next_chapter_title}."
+        )
+    else:
+        for idx, mistake in enumerate(mistakes):
+            _record_mission_mistake(
+                learner_profile,
+                mistake,
+                distance_delta=-10 if idx == 0 else 0,
+            )
+        next_mission_id = None
+        story_feedback = (
+            "The Glitch Hound moved closer! Pick the right invariant rule and explain why the edge case fails without it."
+        )
+
+    STORE.save_learner_profile(learner_profile)
+    return TeachMissionResponse(
+        learner_id=canonical_id,
+        mission_id=req.mission_id,
+        passed=passed,
+        option_correct=option_correct,
+        explanation_clear=explanation_clear,
+        matched_concepts=matched_concepts,
+        mistakes_logged=mistakes,
+        monster_distance=int(learner_profile["monster_distance"]),
+        unlocked_missions=list(learner_profile["unlocked_missions"]),
+        completed_missions=list(learner_profile["completed_missions"]),
+        next_mission_id=next_mission_id,
+        dreamer_flaw_choice=flaw_choice,
+        peer_response=peer_response,
+        ai_source=ai_source,  # type: ignore[arg-type]
+        model_id=model_id,
         story_feedback=story_feedback,
     )
 
@@ -1962,6 +2298,9 @@ def generate_chapter_from_uploads(
     patch_puzzle = build_patch_puzzle(
         mission_id="mission_2_patch", algorithm=signals.matched_algorithm
     )
+    teach_puzzle = build_teach_puzzle(
+        mission_id="mission_3_teach_alex", algorithm=signals.matched_algorithm
+    )
 
     record = GeneratedChapterRecordSchema(
         chapter_id=f"gen-{uuid.uuid4().hex[:10]}",
@@ -1986,6 +2325,7 @@ def generate_chapter_from_uploads(
         storyline=storyline,
         trace_puzzle=trace_puzzle,
         patch_puzzle=patch_puzzle,
+        teach_puzzle=teach_puzzle,
     )
     STORE.save_generated_chapter(canonical_id, record.model_dump())
     return record

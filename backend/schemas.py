@@ -81,11 +81,13 @@ class DreamBlueprintSchema(BaseModel):
         "chapter_1_binary_search",
         "chapter_2a_insertion_sort",
         "chapter_2b_pushback_drill",
+        "chapter_bst_locate",
     ]
     unlocked_chapter_slug: Literal[
         "binary_search_vault",
         "insertion_sort_gate",
         "pushback_drill",
+        "bst_locate_vault",
     ]
     next_chapter_title: str = Field(min_length=3, max_length=160)
     rationale: str = Field(min_length=5, max_length=500)
@@ -208,7 +210,7 @@ class PublicChapterSchema(BaseModel):
     mission_brief: Optional[str] = None
     practical_example: Optional[str] = None
     week_number: int = 1
-    week_title: str = "Week 1: Search & Loop Bounds"
+    week_title: str = "Week 1: Escape the Glitch Vault"
     mission_number: int = 1
     lecture_material: Optional[LectureMaterialSchema] = None
 
@@ -638,6 +640,7 @@ class RoadmapMissionSchema(BaseModel):
     flaw_focus: str = Field(min_length=3, max_length=160)
     trace_puzzle: Optional["TracePuzzleSchema"] = None
     patch_puzzle: Optional["PatchPuzzleSchema"] = None
+    teach_puzzle: Optional["TeachPuzzleSchema"] = None
 
 
 class RoadmapWeekSchema(BaseModel):
@@ -665,7 +668,7 @@ class DreamerFlawChoiceSchema(BaseModel):
     chosen_flaw_focus: str = Field(min_length=3, max_length=160)
     reason: str = Field(min_length=5, max_length=400)
     based_on_mistakes: list[str]
-    source: Literal["dreamer_history", "initial_profile"]
+    source: Literal["dreamer_history", "cross_mission_mistakes", "initial_profile"]
 
 
 class LearnerRoadmapResponse(BaseModel):
@@ -848,6 +851,66 @@ class PatchMissionResponse(BaseModel):
     story_feedback: str
 
 
+class TeachOptionSchema(BaseModel):
+    """One selectable concept rule option in Mission 3 (Teach Alex the Concept)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    option_id: str = Field(min_length=1, max_length=40)
+    label: str = Field(min_length=3, max_length=220)
+
+
+class TeachPuzzleSchema(BaseModel):
+    """Mission 3 conceptual explanation task where the learner fixes Alex's misconception."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    mission_id: str = Field(min_length=1, max_length=64)
+    algorithm: str = Field(min_length=1, max_length=64)
+    concept_title: str = Field(min_length=3, max_length=140)
+    alex_question: str = Field(min_length=5, max_length=360)
+    alex_misconception: str = Field(min_length=5, max_length=280)
+    options: list[TeachOptionSchema]
+    explanation_prompt: str = Field(min_length=5, max_length=260)
+    min_explanation_chars: int = Field(default=20, ge=10, le=100)
+
+
+class TeachMissionRequest(BaseModel):
+    """Request to submit a conceptual rule choice and explanation for Mission 3."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    learner_id: str = Field(default="student_a", min_length=1, max_length=64)
+    mission_id: str = Field(default="mission_3_teach_alex", min_length=1, max_length=64)
+    chapter_id: str = Field(default="chapter_1_binary_search", min_length=1, max_length=64)
+    selected_option_id: str = Field(min_length=1, max_length=40)
+    student_explanation: str = Field(min_length=5, max_length=600)
+    demo_mode: StrictBool = False
+
+
+class TeachMissionResponse(BaseModel):
+    """Graded response and Dreamer handoff after Mission 3 (Teach Alex the Concept)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    learner_id: str
+    mission_id: str
+    passed: bool
+    option_correct: bool
+    explanation_clear: bool
+    matched_concepts: list[str]
+    mistakes_logged: list[str]
+    monster_distance: int = Field(ge=0, le=100)
+    unlocked_missions: list[str]
+    completed_missions: list[str]
+    next_mission_id: Optional[str] = None
+    dreamer_flaw_choice: Optional[DreamerFlawChoiceSchema] = None
+    peer_response: PeerResponseSchema
+    ai_source: Literal["bedrock", "openrouter", "demo_fallback"]
+    model_id: str
+    story_feedback: str
+
+
 class StoryMissionPlanSchema(BaseModel):
     """One generated adventure mission tied to an uploaded slide deck."""
 
@@ -907,6 +970,7 @@ class GeneratedChapterRecordSchema(BaseModel):
     storyline: GeneratedStorylinePayload
     trace_puzzle: TracePuzzleSchema
     patch_puzzle: PatchPuzzleSchema
+    teach_puzzle: Optional[TeachPuzzleSchema] = None
 
 
 class GeneratedChaptersListResponse(BaseModel):
@@ -917,3 +981,7 @@ class GeneratedChaptersListResponse(BaseModel):
     learner_id: str = Field(min_length=1, max_length=64)
     total_chapters: int = Field(ge=0)
     chapters: list[GeneratedChapterRecordSchema]
+
+
+RoadmapMissionSchema.model_rebuild()
+LearnerRoadmapResponse.model_rebuild()
