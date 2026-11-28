@@ -463,6 +463,8 @@ class DreamResponse(BaseModel):
     retained_log_count: int
     blueprint: DreamBlueprintSchema
     unlocked_chapter: PublicChapterSchema
+    cross_mission_mistakes: list[str] = Field(default_factory=list)
+    monster_distance: int = Field(default=65, ge=0, le=100)
     ai_source: Literal["bedrock", "openrouter", "demo_fallback"]
     model_id: str
     step_log: StepLogEntry
@@ -619,6 +621,8 @@ class RoadmapMissionSchema(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
+    mission_id: str = Field(default="mission_1_trace", min_length=1, max_length=64)
+    mission_type: Literal["trace", "patch", "teach_alex", "dreamer_boss"] = "teach_alex"
     chapter_id: str = Field(min_length=1, max_length=64)
     slug: str = Field(min_length=1, max_length=64)
     mission_number: int = Field(ge=1)
@@ -628,9 +632,12 @@ class RoadmapMissionSchema(BaseModel):
     status: Literal["unlocked", "completed", "locked"]
     locked: bool
     unlock_condition: str = Field(min_length=1, max_length=200)
+    story_beat: str = Field(default="", max_length=300)
     mission_brief: Optional[str] = None
     practical_example: Optional[str] = None
     flaw_focus: str = Field(min_length=3, max_length=160)
+    trace_puzzle: Optional["TracePuzzleSchema"] = None
+    patch_puzzle: Optional["PatchPuzzleSchema"] = None
 
 
 class RoadmapWeekSchema(BaseModel):
@@ -675,3 +682,238 @@ class LearnerRoadmapResponse(BaseModel):
     weeks: list[RoadmapWeekSchema]
     dreamer_flaw_choice: DreamerFlawChoiceSchema
     updated_at_utc: str = Field(min_length=10, max_length=64)
+    storyline_title: str = "Escape the Glitch Vault"
+    monster_name: str = "The Off-by-One Glitch Hound"
+    monster_distance: int = Field(default=65, ge=0, le=100)
+    escaped_vault: bool = False
+    generated_chapters: list["GeneratedChapterRecordSchema"] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# 4-Mission Storyline MVP (Trace Lock, Bridge Patch, PDF Upload Generator)
+# ---------------------------------------------------------------------------
+
+
+class TraceStepPromptSchema(BaseModel):
+    """One guided trace prompt inside Mission 1 (Trace Lock)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    step_number: int = Field(ge=1)
+    prompt: str = Field(min_length=3, max_length=240)
+    hint: str = Field(min_length=3, max_length=240)
+
+
+class TracePuzzleSchema(BaseModel):
+    """Mission 1 trace puzzle definition built deterministically from algorithm code."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    mission_id: str = Field(min_length=1, max_length=64)
+    algorithm: str = Field(min_length=1, max_length=64)
+    array: list[int]
+    target: int
+    code_lines: list[str]
+    expected_step_count: int = Field(ge=1, le=12)
+    steps: list[TraceStepPromptSchema]
+
+
+class TraceStepSubmission(BaseModel):
+    """One student trace step submitted for deterministic Python grading."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    left: StrictInt = Field(ge=0, le=50)
+    right: StrictInt = Field(ge=-1, le=50)
+    mid: StrictInt = Field(ge=0, le=50)
+    next_action: Literal["go_right", "go_left", "found", "not_found"]
+
+
+class TraceMissionRequest(BaseModel):
+    """Request to grade Mission 1 (Trace Lock) deterministically."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    learner_id: str = Field(default="student_a", min_length=1, max_length=64)
+    mission_id: str = Field(default="mission_1_trace", min_length=1, max_length=64)
+    chapter_id: str = Field(default="chapter_1_binary_search", min_length=1, max_length=64)
+    array: Optional[list[StrictInt]] = None
+    target: Optional[StrictInt] = None
+    steps: list[TraceStepSubmission] = Field(min_length=1, max_length=12)
+
+
+class TraceStepResultSchema(BaseModel):
+    """Per-step deterministic grading feedback for Mission 1."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    step_number: int = Field(ge=1)
+    correct: bool
+    expected_left: int
+    expected_right: int
+    expected_mid: int
+    expected_action: str
+    feedback: str
+
+
+class TraceMissionResponse(BaseModel):
+    """Graded response and monster chase update after Mission 1 submission."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    learner_id: str
+    mission_id: str
+    passed: bool
+    correct_count: int = Field(ge=0)
+    total_steps: int = Field(ge=1)
+    step_results: list[TraceStepResultSchema]
+    mistakes_logged: list[str]
+    monster_distance: int = Field(ge=0, le=100)
+    unlocked_missions: list[str]
+    completed_missions: list[str]
+    next_mission_id: Optional[str] = None
+    story_feedback: str
+
+
+class PatchBlockSchema(BaseModel):
+    """One draggable or orderable code block inside Mission 2 (Bridge Patch)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    block_id: str = Field(min_length=1, max_length=40)
+    code: str = Field(min_length=1, max_length=240)
+
+
+class PatchConditionOptionSchema(BaseModel):
+    """One selectable loop condition option for Mission 2 (Bridge Patch)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    condition_id: str = Field(min_length=1, max_length=40)
+    code: str = Field(min_length=1, max_length=200)
+
+
+class PatchPuzzleSchema(BaseModel):
+    """Mission 2 code-patch puzzle with shuffled blocks and loop guard choices."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    mission_id: str = Field(min_length=1, max_length=64)
+    algorithm: str = Field(min_length=1, max_length=64)
+    prompt: str = Field(min_length=3, max_length=300)
+    blocks: list[PatchBlockSchema]
+    condition_options: list[PatchConditionOptionSchema]
+    test_case_descriptions: list[str]
+
+
+class PatchMissionRequest(BaseModel):
+    """Request to grade Mission 2 (Bridge Patch) deterministically."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    learner_id: str = Field(default="student_a", min_length=1, max_length=64)
+    mission_id: str = Field(default="mission_2_patch", min_length=1, max_length=64)
+    chapter_id: str = Field(default="chapter_1_binary_search", min_length=1, max_length=64)
+    ordered_block_ids: list[str] = Field(min_length=2, max_length=8)
+    selected_condition_id: str = Field(min_length=1, max_length=40)
+
+
+class PatchTestCaseResult(BaseModel):
+    """Outcome of one deterministic Python test case in Mission 2."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    label: str
+    passed: bool
+    actual_text: str
+    expected_text: str
+
+
+class PatchMissionResponse(BaseModel):
+    """Graded response and monster chase update after Mission 2 submission."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    learner_id: str
+    mission_id: str
+    passed: bool
+    order_correct: bool
+    condition_correct: bool
+    test_results: list[PatchTestCaseResult]
+    mistakes_logged: list[str]
+    monster_distance: int = Field(ge=0, le=100)
+    unlocked_missions: list[str]
+    completed_missions: list[str]
+    next_mission_id: Optional[str] = None
+    story_feedback: str
+
+
+class StoryMissionPlanSchema(BaseModel):
+    """One generated adventure mission tied to an uploaded slide deck."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    mission_number: int = Field(ge=1, le=4)
+    mission_id: str = Field(min_length=3, max_length=64)
+    mission_type: Literal["trace", "patch", "teach_alex", "dreamer_boss"]
+    title: str = Field(min_length=3, max_length=140)
+    story_beat: str = Field(min_length=5, max_length=300)
+    objective: str = Field(min_length=5, max_length=240)
+
+
+class GeneratedStorylinePayload(BaseModel):
+    """Strict JSON schema for AI-generated chapter storylines from uploaded slides."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    chapter_title: str = Field(min_length=3, max_length=140)
+    storyline_title: str = Field(min_length=3, max_length=140)
+    monster_name: str = Field(min_length=3, max_length=100)
+    storyline_hook: str = Field(min_length=10, max_length=400)
+    final_escape_message: str = Field(min_length=5, max_length=300)
+    missions: list[StoryMissionPlanSchema] = Field(min_length=4, max_length=4)
+
+
+class ParsedDocumentSummarySchema(BaseModel):
+    """Deterministic summary extracted from uploaded PDF or text lecture documents."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    slides_filename: str = Field(min_length=1, max_length=160)
+    exercise_filename: Optional[str] = Field(default=None, max_length=160)
+    slide_count: int = Field(ge=1)
+    total_words: int = Field(ge=1)
+    extracted_topics: list[str]
+    extracted_code_snippets: list[str]
+    extracted_exercises: list[str]
+    matched_algorithm: str = Field(min_length=1, max_length=64)
+
+
+class GeneratedChapterRecordSchema(BaseModel):
+    """Persisted storyline chapter generated from uploaded lecture slides and sheet."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    chapter_id: str = Field(min_length=1, max_length=80)
+    learner_id: str = Field(min_length=1, max_length=64)
+    week_label: str = Field(min_length=1, max_length=64)
+    theme: str = Field(min_length=1, max_length=120)
+    created_at_utc: str = Field(min_length=10, max_length=64)
+    storage_backend: Literal["s3", "memory"]
+    s3_key: Optional[str] = Field(default=None, max_length=240)
+    ai_source: Literal["bedrock", "openrouter", "demo_fallback"]
+    model_id: str = Field(min_length=1, max_length=120)
+    parsed_summary: ParsedDocumentSummarySchema
+    storyline: GeneratedStorylinePayload
+    trace_puzzle: TracePuzzleSchema
+    patch_puzzle: PatchPuzzleSchema
+
+
+class GeneratedChaptersListResponse(BaseModel):
+    """List of storyline chapters generated from uploaded lecture files."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    learner_id: str = Field(min_length=1, max_length=64)
+    total_chapters: int = Field(ge=0)
+    chapters: list[GeneratedChapterRecordSchema]

@@ -2,14 +2,15 @@
 
 Mohamed owns `/backend`. Pingping maintains model prompts, verifier edge cases, and content tests.
 
-This folder holds the `Python` and `FastAPI` service, the deterministic Code Verifier, the three-tier AI client, and AWS storage adapters.
+This folder holds the `Python` and `FastAPI` service, deterministic Python mission graders, PDF/TXT upload parser, three-tier AI client, and AWS storage adapters.
 
 ## Components
 
-- `main.py`: `FastAPI` application, CORS setup, gameplay loop endpoints, learner progress and reset endpoints, and S3 note endpoints.
-- `schemas.py`: `Pydantic v2` request, response, and strict structured-output schemas.
-- `verifier.py`: Deterministic Python sandbox and step-budget guardrail for `binary_search`, `insertion_sort`, and `binary_search_first_occurrence`.
-- `bedrock_client.py`: Three-tier model client (`Amazon Bedrock` Nova Lite and Nova Pro -> `OpenRouter` `openai/gpt-4o-mini` backup -> deterministic `demo_fallback`) with schema-guided JSON repair retries.
+- `main.py`: `FastAPI` service, 4-mission state machine, `monster_distance` tracker, `POST /mission/trace`, `POST /mission/patch`, `POST /chapters/generate`, Teach Alex desk, Dreamer Boss, and note routes.
+- `schemas.py`: `Pydantic v2` request, response, puzzle, storyline, and strict structured-output schemas.
+- `verifier.py`: Non-AI Python graders for Mission 1 (`Trace Lock`), Mission 2 (`Bridge Patch`), and Mission 3 (`Code Verifier` guardrail).
+- `parser.py`: Non-AI `.pdf` (`pypdf`), `.txt`, and `.md` slide and exercise parser with topic and code extraction.
+- `bedrock_client.py`: Three-tier model client (`Amazon Bedrock` Nova -> `OpenRouter` `openai/gpt-4o-mini` backup -> `demo_fallback`) for Teach Alex replies, Dreamer consolidation, and chapter storylines.
 - `storage.py`: Single-table `Amazon DynamoDB` and `Amazon S3` store (`PeerQuestStore`) with automatic in-memory fallback.
 - `setup_aws.py` and `verify_aws.py`: Idempotent `team11` resource setup and live AWS check scripts.
 

@@ -11,10 +11,11 @@ from typing import Any, Optional
 import uuid
 
 from dotenv import dotenv_values
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.bedrock_client import PeerQuestBedrockClient
+from backend.parser import extract_course_signals, extract_document_text
 from backend.schemas import (
     BlindSpotSchema,
     ChaptersResponse,
@@ -22,6 +23,8 @@ from backend.schemas import (
     DreamRequest,
     DreamResponse,
     DreamerFlawChoiceSchema,
+    GeneratedChapterRecordSchema,
+    GeneratedChaptersListResponse,
     HealthResponse,
     HintRequest,
     HintResponse,
@@ -29,11 +32,13 @@ from backend.schemas import (
     LearnerProfileSummarySchema,
     LearnerProgressResponse,
     LearnerRoadmapResponse,
-    LectureMaterialSchema,
     NoteDeleteResponse,
     NoteUploadRequest,
     NoteUploadResponse,
     NotesListResponse,
+    ParsedDocumentSummarySchema,
+    PatchMissionRequest,
+    PatchMissionResponse,
     PeerChatRequest,
     PeerChatResponse,
     PeerResponseSchema,
@@ -54,12 +59,21 @@ from backend.schemas import (
     StartSessionRequest,
     StartSessionResponse,
     StepLogEntry,
+    TraceMissionRequest,
+    TraceMissionResponse,
     VerifyRequest,
     VerifyResponse,
     WeaknessSignalsSchema,
 )
 from backend.storage import ENV_PATH, PeerQuestStore, utc_now_iso
-from backend.verifier import can_peer_concede, verify_counterexample
+from backend.verifier import (
+    build_patch_puzzle,
+    build_trace_puzzle,
+    can_peer_concede,
+    grade_patch_mission,
+    grade_trace_mission,
+    verify_counterexample,
+)
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 logger = logging.getLogger("peerquest.api")
@@ -141,42 +155,21 @@ def _build_cors_origins() -> list[str]:
 CHAPTER_ROADMAP_META: dict[str, dict[str, Any]] = {
     "chapter_1_binary_search": {
         "week_number": 1,
-        "week_title": "Week 1: Search & Loop Bounds",
-        "mission_number": 1,
+        "week_title": "Week 1: Escape the Glitch Vault",
+        "mission_number": 3,
         "flaw_focus": "Loop boundary condition on 1-element intervals",
-        "lecture_material": LectureMaterialSchema(
-            topic="Binary Search & Closed Intervals",
-            summary="Binary search splits a sorted range [left, right] in half on every step.",
-            key_rule="Keep while left <= right when [left, right] includes both ends.",
-            worked_example="On arr=[5], target=5: left=0, right=0. Only left <= right enters the loop and checks arr[0].",
-            common_trap="Using strict left < right skips the last unchecked element.",
-        ),
     },
     "chapter_2a_insertion_sort": {
         "week_number": 1,
-        "week_title": "Week 1: Search & Loop Bounds",
-        "mission_number": 2,
+        "week_title": "Week 1: Escape the Glitch Vault",
+        "mission_number": 4,
         "flaw_focus": "Index-0 boundary transfer in shifting loops",
-        "lecture_material": LectureMaterialSchema(
-            topic="Insertion Sort & Index-0 Shifting",
-            summary="Insertion sort shifts larger items right until the key reaches its sorted slot.",
-            key_rule="Check while j >= 0 and arr[j] > key so index 0 is compared before placing key.",
-            worked_example="On arr=[3, 1, 2], key=1 starts at j=0. Only j >= 0 shifts 3 right and places 1 at index 0.",
-            common_trap="Using j > 0 leaves arr[0] frozen even when a smaller value arrives.",
-        ),
     },
     "chapter_2b_pushback_drill": {
         "week_number": 1,
-        "week_title": "Week 1: Search & Loop Bounds",
-        "mission_number": 3,
+        "week_title": "Week 1: Escape the Glitch Vault",
+        "mission_number": 4,
         "flaw_focus": "Early return on duplicates under peer pushback",
-        "lecture_material": LectureMaterialSchema(
-            topic="First-Occurrence Binary Search & Loop Invariants",
-            summary="First-occurrence search records a match and keeps narrowing left for earlier copies.",
-            key_rule="Save ans = mid when arr[mid] == target, then move right = mid - 1 to keep searching left.",
-            worked_example="On arr=[1, 2, 2, 2, 5], target=2: mid=2 matches, save ans=2, search [0, 1] to find index 1.",
-            common_trap="Returning mid immediately misses earlier duplicates to the left.",
-        ),
     },
 }
 
@@ -206,9 +199,9 @@ def _to_public_chapter(chapter: dict[str, Any]) -> PublicChapterSchema:
         mission_brief=chapter.get("mission_brief"),
         practical_example=chapter.get("practical_example"),
         week_number=int(meta.get("week_number", 1)),
-        week_title=str(meta.get("week_title", "Week 1: Search & Loop Bounds")),
+        week_title=str(meta.get("week_title", "Week 1: Escape the Glitch Vault")),
         mission_number=int(meta.get("mission_number", chapter["chapter_number"])),
-        lecture_material=meta.get("lecture_material"),
+        lecture_material=None,
     )
 
 
@@ -263,6 +256,54 @@ def _persist_session(record: SessionRecord) -> None:
     )
 
 
+def _clamp_monster_distance(value: int) -> int:
+    """Keep monster distance within [10, 100] unless the vault is fully escaped."""
+    return max(10, min(100, int(value)))
+
+
+def _ensure_mission_fields(learner_profile: dict[str, Any]) -> None:
+    """Backfill 4-mission MVP progress fields on persisted learner profiles."""
+    learner_profile.setdefault("monster_distance", 65)
+    if not learner_profile.get("unlocked_missions"):
+        learner_profile["unlocked_missions"] = ["mission_1_trace"]
+    learner_profile.setdefault("completed_missions", [])
+    learner_profile.setdefault("mission_mistakes", [])
+    learner_profile.setdefault("escaped_vault", False)
+
+
+def _record_mission_mistake(
+    learner_profile: dict[str, Any], message: str, distance_delta: int
+) -> None:
+    """Append a cross-mission mistake note and adjust monster distance."""
+    _ensure_mission_fields(learner_profile)
+    mistakes = list(learner_profile.get("mission_mistakes") or [])
+    clean = message.strip()[:220]
+    if clean and clean not in mistakes:
+        mistakes.append(clean)
+    learner_profile["mission_mistakes"] = mistakes[-20:]
+    learner_profile["monster_distance"] = _clamp_monster_distance(
+        int(learner_profile.get("monster_distance", 65)) + distance_delta
+    )
+
+
+def _mark_mission_unlocked(learner_profile: dict[str, Any], mission_id: str) -> None:
+    """Unlock one mission ID on the learner profile."""
+    _ensure_mission_fields(learner_profile)
+    unlocked = list(learner_profile["unlocked_missions"])
+    if mission_id not in unlocked:
+        unlocked.append(mission_id)
+    learner_profile["unlocked_missions"] = unlocked
+
+
+def _mark_mission_completed(learner_profile: dict[str, Any], mission_id: str) -> None:
+    """Mark one mission ID completed and ensure it stays unlocked."""
+    _mark_mission_unlocked(learner_profile, mission_id)
+    completed = list(learner_profile["completed_missions"])
+    if mission_id not in completed:
+        completed.append(mission_id)
+    learner_profile["completed_missions"] = completed
+
+
 def _get_or_init_learner_profile(
     profile: dict[str, Any], persist_if_missing: bool = False
 ) -> dict[str, Any]:
@@ -270,6 +311,7 @@ def _get_or_init_learner_profile(
     learner_id = profile["learner_id"]
     stored = STORE.get_learner_profile(learner_id)
     if stored is not None:
+        _ensure_mission_fields(stored)
         return stored
     fresh = PeerQuestStore.default_learner_profile(
         learner_id, dict(profile["initial_mastery"])
@@ -552,6 +594,11 @@ def submit_pin(req: PinRequest) -> PinResponse:
         learner_profile = _get_or_init_learner_profile(profile_raw, persist_if_missing=True)
         learner_profile["total_false_positives"] = (
             int(learner_profile.get("total_false_positives", 0)) + 1
+        )
+        _record_mission_mistake(
+            learner_profile,
+            f"Mission 3 Teach Alex: false-positive pin on valid line {req.line_number} ({req.concept_tool}).",
+            distance_delta=-8,
         )
         STORE.save_learner_profile(learner_profile)
     else:
@@ -969,6 +1016,7 @@ def resolve_pushback(req: PushbackRequest) -> PushbackResponse:
     _persist_session(record)
     profile_raw = QUEST_PACK["profiles_by_id"][record.learner_id]
     learner_profile = _get_or_init_learner_profile(profile_raw, persist_if_missing=True)
+    _ensure_mission_fields(learner_profile)
     learner_profile["mastery"] = dict(state.mastery)
     learner_profile["active_blind_spots"] = list(state.blind_spots)
     outcomes = dict(learner_profile.get("pushback_outcomes") or {})
@@ -981,6 +1029,28 @@ def resolve_pushback(req: PushbackRequest) -> PushbackResponse:
         if record.chapter_id not in completed:
             completed.append(record.chapter_id)
         learner_profile["completed_chapters"] = completed
+        learner_profile["monster_distance"] = _clamp_monster_distance(
+            int(learner_profile.get("monster_distance", 65)) + 20
+        )
+        if record.chapter_id == "chapter_1_binary_search":
+            _mark_mission_completed(learner_profile, "mission_3_teach_alex")
+            _mark_mission_unlocked(learner_profile, "mission_4_dreamer_boss")
+        else:
+            _mark_mission_completed(learner_profile, "mission_4_dreamer_boss")
+            learner_profile["escaped_vault"] = True
+            learner_profile["monster_distance"] = 100
+    elif req.action == "fold_to_peer":
+        _record_mission_mistake(
+            learner_profile,
+            "Mission 3 Teach Alex: folded under peer pushback (sycophancy).",
+            distance_delta=-15,
+        )
+    else:
+        _record_mission_mistake(
+            learner_profile,
+            "Mission 3 Teach Alex: guessed fix without termination proof.",
+            distance_delta=-10,
+        )
     STORE.save_learner_profile(learner_profile)
 
     return PushbackResponse(
@@ -1040,11 +1110,14 @@ def reveal_next_hint(req: HintRequest) -> HintResponse:
 
 @app.post("/session/dream", response_model=DreamResponse, tags=["Dreamer"])
 def run_dream_consolidation(req: DreamRequest) -> DreamResponse:
-    """Run 4-stage offline Dreamer consolidation and dynamically unlock Chapter 2."""
+    """Run 4-stage offline Dreamer consolidation across Missions 1-3 and unlock Mission 4 Boss."""
     record = _get_session_record(req.session_id)
     state = record.state
     current_chapter = QUEST_PACK["chapters_by_id"][record.chapter_id]
     profile = QUEST_PACK["profiles_by_id"][record.learner_id]
+    learner_profile = _get_or_init_learner_profile(profile, persist_if_missing=True)
+    _ensure_mission_fields(learner_profile)
+    cross_mission_mistakes = list(learner_profile.get("mission_mistakes") or [])
 
     pruned_logs = [
         PrunedLogSchema(
@@ -1056,11 +1129,15 @@ def run_dream_consolidation(req: DreamRequest) -> DreamResponse:
         if item.get("is_stale")
     ]
 
-    retained_events = [
-        item["text"] for item in record.seeded_logs if not item.get("is_stale")
-    ] + [f"[{entry.event_type}] {entry.summary}" for entry in record.step_logs]
+    retained_events = (
+        [item["text"] for item in record.seeded_logs if not item.get("is_stale")]
+        + [f"[{entry.event_type}] {entry.summary}" for entry in record.step_logs]
+        + [f"[CROSS_MISSION_MISTAKE] {mistake}" for mistake in cross_mission_mistakes]
+    )
 
-    raw_log_count = len(record.seeded_logs) + len(record.step_logs)
+    raw_log_count = (
+        len(record.seeded_logs) + len(record.step_logs) + len(cross_mission_mistakes)
+    )
     pruned_log_count = len(pruned_logs)
     retained_log_count = len(retained_events)
 
@@ -1147,14 +1224,15 @@ def run_dream_consolidation(req: DreamRequest) -> DreamResponse:
         record,
         event_type="DREAM_CONSOLIDATED",
         summary=(
-            f"Dreamer ({outcome_branch}) pruned {pruned_log_count} stale logs and "
-            f"unlocked {unlocked_chapter_raw['title']}."
+            f"Dreamer ({outcome_branch}) gathered {len(cross_mission_mistakes)} cross-mission mistakes, "
+            f"pruned {pruned_log_count} stale logs, and unlocked {unlocked_chapter_raw['title']}."
         ),
         guardrail_enforced=True,
         details={
             "outcome_branch": outcome_branch,
             "unlocked_chapter_id": unlocked_chapter_raw["chapter_id"],
             "pruned_log_count": pruned_log_count,
+            "cross_mission_mistake_count": len(cross_mission_mistakes),
         },
     )
 
@@ -1171,7 +1249,6 @@ def run_dream_consolidation(req: DreamRequest) -> DreamResponse:
         if "weak_termination_proof" not in state.blind_spots:
             state.blind_spots.append("weak_termination_proof")
 
-    learner_profile = _get_or_init_learner_profile(profile, persist_if_missing=True)
     learner_profile["mastery"] = dict(state.mastery)
     learner_profile["active_blind_spots"] = list(state.blind_spots)
     unlocked = list(
@@ -1185,6 +1262,10 @@ def run_dream_consolidation(req: DreamRequest) -> DreamResponse:
     if state.flaw_resolved and record.chapter_id not in completed:
         completed.append(record.chapter_id)
     learner_profile["completed_chapters"] = completed
+
+    _mark_mission_unlocked(learner_profile, "mission_4_dreamer_boss")
+    if state.flaw_resolved and record.chapter_id == "chapter_1_binary_search":
+        _mark_mission_completed(learner_profile, "mission_3_teach_alex")
 
     if not record.dream_completed:
         learner_profile["sessions_completed"] = (
@@ -1218,6 +1299,8 @@ def run_dream_consolidation(req: DreamRequest) -> DreamResponse:
         retained_log_count=retained_log_count,
         blueprint=blueprint,
         unlocked_chapter=_to_public_chapter(unlocked_chapter_raw),
+        cross_mission_mistakes=cross_mission_mistakes,
+        monster_distance=int(learner_profile.get("monster_distance", 65)),
         ai_source=ai_source,  # type: ignore[arg-type]
         model_id=model_id,
         step_log=step_log,
@@ -1422,108 +1505,222 @@ def chat_with_peer(req: PeerChatRequest) -> PeerChatResponse:
     tags=["Learner"],
 )
 def get_learner_roadmap(learner_id: str) -> LearnerRoadmapResponse:
-    """Return weeks (Screen 1), mission lock states (Screen 2), and Dreamer flaw choice (Screen 5)."""
+    """Return weeks (Screen 1), 4-mission arc (Screen 2), and Dreamer Boss choice (Screen 5)."""
     profile = _resolve_profile(learner_id)
     canonical_id = profile["learner_id"]
     learner_profile = _get_or_init_learner_profile(profile, persist_if_missing=False)
+    _ensure_mission_fields(learner_profile)
 
-    unlocked_set = set(
-        learner_profile.get("unlocked_chapters") or ["chapter_1_binary_search"]
+    unlocked_missions = set(
+        learner_profile.get("unlocked_missions") or ["mission_1_trace"]
     )
-    completed_set = set(learner_profile.get("completed_chapters") or [])
+    completed_missions = set(learner_profile.get("completed_missions") or [])
+    cross_mission_mistakes = list(learner_profile.get("mission_mistakes") or [])
+    monster_distance = int(learner_profile.get("monster_distance", 65))
+    escaped_vault = bool(learner_profile.get("escaped_vault", False))
     active_blind_spots = list(learner_profile.get("active_blind_spots") or [])
     pushback_outcomes = dict(learner_profile.get("pushback_outcomes") or {})
     total_false_positives = int(learner_profile.get("total_false_positives", 0))
-    recent_dreams = STORE.list_dream_history(canonical_id, limit=5)
 
-    ordered_chapters = sorted(
-        QUEST_PACK["chapters"],
-        key=lambda ch: int(
-            CHAPTER_ROADMAP_META.get(ch["chapter_id"], {}).get(
-                "mission_number", ch["chapter_number"]
-            )
-        ),
+    recent_dreams = STORE.list_dream_history(canonical_id, limit=5)
+    generated_records = [
+        GeneratedChapterRecordSchema.model_validate(item)
+        for item in STORE.list_generated_chapters(canonical_id, limit=5)
+    ]
+
+    ch1 = QUEST_PACK["chapters_by_id"]["chapter_1_binary_search"]
+    boss_cid = (
+        recent_dreams[0].blueprint.unlocked_chapter_id
+        if recent_dreams
+        else "chapter_2a_insertion_sort"
     )
-    week1_missions: list[RoadmapMissionSchema] = []
-    for ch in ordered_chapters:
-        cid = ch["chapter_id"]
-        meta = CHAPTER_ROADMAP_META.get(cid, {})
-        if cid in completed_set:
-            mission_status = "completed"
-        elif cid in unlocked_set:
-            mission_status = "unlocked"
-        else:
-            mission_status = "locked"
-        week1_missions.append(
-            RoadmapMissionSchema(
-                chapter_id=cid,
-                slug=ch["slug"],
-                mission_number=int(meta.get("mission_number", ch["chapter_number"])),
-                title=ch["title"],
-                room_name=ch["room_name"],
-                difficulty=ch["difficulty"],
-                status=mission_status,  # type: ignore[arg-type]
-                locked=mission_status == "locked",
-                unlock_condition=ch["unlock_condition"],
-                mission_brief=ch.get("mission_brief"),
-                practical_example=ch.get("practical_example"),
-                flaw_focus=str(meta.get("flaw_focus", ch["mastery_skill_key"])),
-            )
-        )
+    boss_ch = QUEST_PACK["chapters_by_id"][boss_cid]
+
+    def _status_for(mission_id: str) -> str:
+        if mission_id in completed_missions:
+            return "completed"
+        if mission_id in unlocked_missions:
+            return "unlocked"
+        return "locked"
+
+    m1_status = _status_for("mission_1_trace")
+    m2_status = _status_for("mission_2_patch")
+    m3_status = _status_for("mission_3_teach_alex")
+    m4_status = _status_for("mission_4_dreamer_boss")
+
+    week1_missions = [
+        RoadmapMissionSchema(
+            mission_id="mission_1_trace",
+            mission_type="trace",
+            chapter_id=ch1["chapter_id"],
+            slug=ch1["slug"],
+            mission_number=1,
+            title="Door 1: Pointer Trace Lock",
+            room_name="Gate 1 · Trace Lock",
+            difficulty="Step 1",
+            status=m1_status,  # type: ignore[arg-type]
+            locked=m1_status == "locked",
+            unlock_condition="Always unlocked (Mission 1)",
+            story_beat="The Glitch Hound blocks Gate 1. Trace every array pointer step to crack the lock.",
+            mission_brief="Predict left, right, mid, and the branch action for every binary search step.",
+            practical_example=ch1.get("practical_example"),
+            flaw_focus="Pointer trace across closed intervals",
+            trace_puzzle=build_trace_puzzle("mission_1_trace", "binary_search"),
+        ),
+        RoadmapMissionSchema(
+            mission_id="mission_2_patch",
+            mission_type="patch",
+            chapter_id=ch1["chapter_id"],
+            slug=ch1["slug"],
+            mission_number=2,
+            title="Door 2: Bridge Patch Repair",
+            room_name="Gate 2 · Bridge Patch",
+            difficulty="Step 2",
+            status=m2_status,  # type: ignore[arg-type]
+            locked=m2_status == "locked",
+            unlock_condition="Pass Mission 1 (Trace Lock)",
+            story_beat="The vault bridge collapsed. Order the code blocks and fix the loop guard to pass 3 Python checks.",
+            mission_brief="Arrange the 4 code blocks and select the safe loop boundary condition.",
+            practical_example=ch1.get("practical_example"),
+            flaw_focus="Loop guard condition on single-element bounds",
+            patch_puzzle=build_patch_puzzle("mission_2_patch", "binary_search"),
+        ),
+        RoadmapMissionSchema(
+            mission_id="mission_3_teach_alex",
+            mission_type="teach_alex",
+            chapter_id=ch1["chapter_id"],
+            slug=ch1["slug"],
+            mission_number=3,
+            title="Door 3: Outsmart Alex's Draft",
+            room_name=ch1["room_name"],
+            difficulty=ch1["difficulty"],
+            status=m3_status,  # type: ignore[arg-type]
+            locked=m3_status == "locked",
+            unlock_condition="Pass Mission 2 (Bridge Patch)",
+            story_beat="Alex insists his draft has no bug. Pin his flaw, break it with a test, and hold firm.",
+            mission_brief=ch1.get("mission_brief"),
+            practical_example=ch1.get("practical_example"),
+            flaw_focus=str(CHAPTER_ROADMAP_META["chapter_1_binary_search"]["flaw_focus"]),
+        ),
+        RoadmapMissionSchema(
+            mission_id="mission_4_dreamer_boss",
+            mission_type="dreamer_boss",
+            chapter_id=boss_ch["chapter_id"],
+            slug=boss_ch["slug"],
+            mission_number=4,
+            title=f"Door 4: Dreamer Boss ({boss_ch['room_name']})",
+            room_name=boss_ch["room_name"],
+            difficulty="Boss Flaw",
+            status=m4_status,  # type: ignore[arg-type]
+            locked=m4_status == "locked",
+            unlock_condition="Clear Mission 3 and run Dream Cycle",
+            story_beat="Dreamer forged this final door from all mistakes gathered in Missions 1 to 3.",
+            mission_brief=boss_ch.get("mission_brief"),
+            practical_example=boss_ch.get("practical_example"),
+            flaw_focus=str(
+                CHAPTER_ROADMAP_META.get(boss_cid, {}).get(
+                    "flaw_focus", boss_ch["mastery_skill_key"]
+                )
+            ),
+        ),
+    ]
 
     completed_count = sum(1 for item in week1_missions if item.status == "completed")
-    total_missions = max(1, len(week1_missions))
+    total_missions = len(week1_missions)
     completion_pct = round((completed_count / total_missions) * 100)
     week1_status = (
-        "completed" if completed_count == len(week1_missions) else "unlocked"
+        "completed" if (escaped_vault or completed_count == total_missions) else "unlocked"
     )
 
-    weeks = [
+    weeks: list[RoadmapWeekSchema] = [
         RoadmapWeekSchema(
             week_number=1,
-            title="Week 1: Search & Loop Bounds",
-            subtitle=f"{len(week1_missions)} interactive missions with Alex",
+            title="Week 1: Escape the Glitch Vault",
+            subtitle="4-mission monster escape (Trace -> Patch -> Teach Alex -> Dreamer Boss)",
             status=week1_status,  # type: ignore[arg-type]
             locked=False,
             coming_soon=False,
             missions=week1_missions,
-        ),
-        RoadmapWeekSchema(
-            week_number=2,
-            title="Week 2: Sorting & Invariants",
-            subtitle="Coming soon",
-            status="locked",
-            locked=True,
-            coming_soon=True,
-            missions=[],
-        ),
-        RoadmapWeekSchema(
-            week_number=3,
-            title="Week 3: Trees & Recursion",
-            subtitle="Coming soon",
-            status="locked",
-            locked=True,
-            coming_soon=True,
-            missions=[],
-        ),
+        )
     ]
+
+    for idx, gen in enumerate(generated_records, start=2):
+        algo = gen.parsed_summary.matched_algorithm
+        gen_missions = [
+            RoadmapMissionSchema(
+                mission_id=plan.mission_id,
+                mission_type=plan.mission_type,
+                chapter_id=gen.chapter_id,
+                slug=gen.chapter_id,
+                mission_number=plan.mission_number,
+                title=plan.title,
+                room_name=gen.storyline.storyline_title,
+                difficulty=f"Generated · {gen.week_label}",
+                status="unlocked",
+                locked=False,
+                unlock_condition=f"Generated from {gen.parsed_summary.slides_filename}",
+                story_beat=plan.story_beat,
+                mission_brief=plan.objective,
+                practical_example=", ".join(gen.parsed_summary.extracted_topics[:3]),
+                flaw_focus=f"Algorithm practice ({algo})",
+                trace_puzzle=gen.trace_puzzle if plan.mission_type == "trace" else None,
+                patch_puzzle=gen.patch_puzzle if plan.mission_type == "patch" else None,
+            )
+            for plan in gen.storyline.missions
+        ]
+        weeks.append(
+            RoadmapWeekSchema(
+                week_number=idx,
+                title=gen.storyline.chapter_title[:120],
+                subtitle=gen.storyline.storyline_hook[:200],
+                status="unlocked",
+                locked=False,
+                coming_soon=False,
+                missions=gen_missions,
+            )
+        )
+
+    placeholder_weeks = [
+        ("Week 2: Sorting & Invariants", "Upload slides or finish Week 1"),
+        ("Week 3: Trees & Recursion", "Upload slides to unlock"),
+    ]
+    for title_txt, sub_txt in placeholder_weeks:
+        if len(weeks) >= 3:
+            break
+        weeks.append(
+            RoadmapWeekSchema(
+                week_number=len(weeks) + 1,
+                title=title_txt,
+                subtitle=sub_txt,
+                status="locked",
+                locked=True,
+                coming_soon=True,
+                missions=[],
+            )
+        )
 
     if recent_dreams:
         latest_bp = recent_dreams[0].blueprint
         next_cid = latest_bp.unlocked_chapter_id
         next_meta = CHAPTER_ROADMAP_META.get(next_cid, {})
-        mistakes: list[str] = [
-            f"Active blind spot: {spot}" for spot in active_blind_spots
-        ]
-        mistakes.extend(item.original_text for item in latest_bp.pruned_logs[:2])
+        mistakes: list[str] = list(cross_mission_mistakes)
+        for spot in active_blind_spots:
+            label = f"Active blind spot: {spot}"
+            if label not in mistakes:
+                mistakes.append(label)
+        for item in latest_bp.pruned_logs[:2]:
+            if item.original_text not in mistakes:
+                mistakes.append(item.original_text)
         if total_false_positives > 0:
-            mistakes.append(f"{total_false_positives} false-positive line pins logged")
+            fp_note = f"{total_false_positives} false-positive line pins logged"
+            if fp_note not in mistakes:
+                mistakes.append(fp_note)
         if int(pushback_outcomes.get("fold_to_peer", 0)) > 0:
             mistakes.append("Folded under AI peer pushback")
         if int(pushback_outcomes.get("surface_guess", 0)) > 0:
             mistakes.append("Gave surface guess without termination proof")
         if not mistakes:
-            mistakes.append("Previous mission completed with verified counterexample proof")
+            mistakes.append("Previous missions completed with verified proofs")
 
         dreamer_flaw_choice = DreamerFlawChoiceSchema(
             next_chapter_id=next_cid,
@@ -1533,26 +1730,26 @@ def get_learner_roadmap(learner_id: str) -> LearnerRoadmapResponse:
                 next_meta.get("flaw_focus", "Algorithm boundary check")
             ),
             reason=latest_bp.rationale[:400],
-            based_on_mistakes=mistakes[:5],
+            based_on_mistakes=mistakes[:6],
             source="dreamer_history",
         )
     else:
-        ch1 = QUEST_PACK["chapters_by_id"]["chapter_1_binary_search"]
         ch1_meta = CHAPTER_ROADMAP_META["chapter_1_binary_search"]
-        seed_mistakes = [
-            item["text"] for item in profile.get("seeded_noisy_logs", [])[:2]
-        ]
-        if not seed_mistakes:
-            seed_mistakes = ["New learner profile: no completed missions yet"]
+        mistakes_init = list(cross_mission_mistakes)
+        for item in profile.get("seeded_noisy_logs", [])[:2]:
+            if item["text"] not in mistakes_init:
+                mistakes_init.append(item["text"])
+        if not mistakes_init:
+            mistakes_init = ["New learner profile: clear Missions 1 to 3 first"]
         dreamer_flaw_choice = DreamerFlawChoiceSchema(
             next_chapter_id=ch1["chapter_id"],
             next_chapter_slug=ch1["slug"],
             next_chapter_title=ch1["title"],
             chosen_flaw_focus=str(ch1_meta["flaw_focus"]),
             reason=(
-                f"Starter flaw selected for {profile['display_name']} before first Dreamer run."
+                f"Starter flaw selected for {profile['display_name']}. Clear Missions 1 to 3 so Dreamer builds your custom Boss Flaw."
             ),
-            based_on_mistakes=seed_mistakes,
+            based_on_mistakes=mistakes_init[:6],
             source="initial_profile",
         )
 
@@ -1566,4 +1763,249 @@ def get_learner_roadmap(learner_id: str) -> LearnerRoadmapResponse:
         weeks=weeks,
         dreamer_flaw_choice=dreamer_flaw_choice,
         updated_at_utc=str(learner_profile.get("updated_at_utc") or utc_now_iso()),
+        storyline_title="Escape the Glitch Vault",
+        monster_name="The Off-by-One Glitch Hound",
+        monster_distance=monster_distance,
+        escaped_vault=escaped_vault,
+        generated_chapters=generated_records,
+    )
+
+
+@app.post("/mission/trace", response_model=TraceMissionResponse, tags=["Missions"])
+def submit_trace_mission(req: TraceMissionRequest) -> TraceMissionResponse:
+    """Deterministically grade Mission 1 (Trace Lock) without calling any LLM."""
+    profile = _resolve_profile(req.learner_id)
+    canonical_id = profile["learner_id"]
+    learner_profile = _get_or_init_learner_profile(profile, persist_if_missing=True)
+    _ensure_mission_fields(learner_profile)
+
+    chapter = QUEST_PACK["chapters_by_id"].get(req.chapter_id.strip())
+    algorithm = chapter["algorithm"] if chapter else "binary_search"
+
+    try:
+        puzzle = build_trace_puzzle(
+            mission_id=req.mission_id,
+            algorithm=algorithm,
+            arr=list(req.array) if req.array is not None else None,
+            target=req.target,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    passed, correct_count, total_steps, step_results, mistakes = grade_trace_mission(
+        puzzle.array, puzzle.target, req.steps
+    )
+
+    if passed:
+        _mark_mission_completed(learner_profile, "mission_1_trace")
+        _mark_mission_unlocked(learner_profile, "mission_2_patch")
+        learner_profile["monster_distance"] = _clamp_monster_distance(
+            int(learner_profile.get("monster_distance", 65)) + 15
+        )
+        next_mission_id: Optional[str] = "mission_2_patch"
+        story_feedback = (
+            "Door 1 opened! You traced every pointer step accurately and pushed the Glitch Hound back."
+        )
+    else:
+        for idx, mistake in enumerate(mistakes):
+            _record_mission_mistake(
+                learner_profile,
+                mistake,
+                distance_delta=-10 if idx == 0 else 0,
+            )
+        next_mission_id = None
+        story_feedback = (
+            "The Glitch Hound lunged closer! Check the mismatched pointer step and retry Door 1."
+        )
+
+    STORE.save_learner_profile(learner_profile)
+    return TraceMissionResponse(
+        learner_id=canonical_id,
+        mission_id=req.mission_id,
+        passed=passed,
+        correct_count=correct_count,
+        total_steps=total_steps,
+        step_results=step_results,
+        mistakes_logged=mistakes,
+        monster_distance=int(learner_profile["monster_distance"]),
+        unlocked_missions=list(learner_profile["unlocked_missions"]),
+        completed_missions=list(learner_profile["completed_missions"]),
+        next_mission_id=next_mission_id,
+        story_feedback=story_feedback,
+    )
+
+
+@app.post("/mission/patch", response_model=PatchMissionResponse, tags=["Missions"])
+def submit_patch_mission(req: PatchMissionRequest) -> PatchMissionResponse:
+    """Deterministically grade Mission 2 (Bridge Patch) across real Python test cases."""
+    profile = _resolve_profile(req.learner_id)
+    canonical_id = profile["learner_id"]
+    learner_profile = _get_or_init_learner_profile(profile, persist_if_missing=True)
+    _ensure_mission_fields(learner_profile)
+
+    chapter = QUEST_PACK["chapters_by_id"].get(req.chapter_id.strip())
+    algorithm = chapter["algorithm"] if chapter else "binary_search"
+
+    passed, order_correct, condition_correct, test_results, mistakes = (
+        grade_patch_mission(
+            req.ordered_block_ids, req.selected_condition_id, algorithm=algorithm
+        )
+    )
+
+    if passed:
+        _mark_mission_completed(learner_profile, "mission_2_patch")
+        _mark_mission_unlocked(learner_profile, "mission_3_teach_alex")
+        learner_profile["monster_distance"] = _clamp_monster_distance(
+            int(learner_profile.get("monster_distance", 65)) + 15
+        )
+        next_mission_id: Optional[str] = "mission_3_teach_alex"
+        story_feedback = (
+            "Bridge repaired! All 3 Python checks passed and Door 2 unlocked."
+        )
+    else:
+        for idx, mistake in enumerate(mistakes):
+            _record_mission_mistake(
+                learner_profile,
+                mistake,
+                distance_delta=-10 if idx == 0 else 0,
+            )
+        next_mission_id = None
+        story_feedback = (
+            "Bridge unstable! Fix the block order and edge-case loop condition to unlock Door 2."
+        )
+
+    STORE.save_learner_profile(learner_profile)
+    return PatchMissionResponse(
+        learner_id=canonical_id,
+        mission_id=req.mission_id,
+        passed=passed,
+        order_correct=order_correct,
+        condition_correct=condition_correct,
+        test_results=test_results,
+        mistakes_logged=mistakes,
+        monster_distance=int(learner_profile["monster_distance"]),
+        unlocked_missions=list(learner_profile["unlocked_missions"]),
+        completed_missions=list(learner_profile["completed_missions"]),
+        next_mission_id=next_mission_id,
+        story_feedback=story_feedback,
+    )
+
+
+@app.post(
+    "/chapters/generate",
+    response_model=GeneratedChapterRecordSchema,
+    tags=["Content"],
+)
+def generate_chapter_from_uploads(
+    slides_file: UploadFile = File(...),
+    exercise_file: Optional[UploadFile] = File(default=None),
+    learner_id: str = Form(default="student_a"),
+    week_label: str = Form(default="Week 2"),
+    theme: str = Form(default="Escape the Glitch Vault"),
+    demo_mode: bool = Form(default=False),
+) -> GeneratedChapterRecordSchema:
+    """Parse uploaded PDF/TXT slides and exercise sheet, then build a 4-mission storyline chapter."""
+    profile = _resolve_profile(learner_id)
+    canonical_id = profile["learner_id"]
+    clean_week = week_label.strip() or "Week 2"
+    clean_theme = theme.strip() or "Escape the Glitch Vault"
+
+    slides_bytes = slides_file.file.read()
+    try:
+        slides_doc = extract_document_text(
+            slides_file.filename or "slides.txt", slides_bytes
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=422, detail=f"Invalid slides_file: {exc}"
+        ) from exc
+
+    sheet_doc = None
+    if exercise_file is not None and (exercise_file.filename or "").strip():
+        sheet_bytes = exercise_file.file.read()
+        if sheet_bytes:
+            try:
+                sheet_doc = extract_document_text(
+                    exercise_file.filename or "exercises.txt", sheet_bytes
+                )
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=422, detail=f"Invalid exercise_file: {exc}"
+                ) from exc
+
+    signals = extract_course_signals(
+        slides_doc.text,
+        sheet_doc.text if sheet_doc else "",
+        slide_count=slides_doc.page_count,
+    )
+    saved_note = STORE.save_lecture_note(
+        learner_id=canonical_id,
+        title=f"{clean_week} Slides: {slides_doc.filename}"[:160],
+        topic=", ".join(signals.topics[:2])[:80] or "Algorithms",
+        content=(
+            slides_doc.text[:15000]
+            + (f"\n\n--- EXERCISE SHEET ---\n{sheet_doc.text[:4000]}" if sheet_doc else "")
+        )[:20000],
+    )
+
+    storyline, ai_source, model_id = BEDROCK_CLIENT.generate_storyline_chapter(
+        week_label=clean_week,
+        theme=clean_theme,
+        topics=signals.topics,
+        exercise_prompts=signals.exercise_prompts,
+        matched_algorithm=signals.matched_algorithm,
+        demo_mode=demo_mode,
+    )
+    trace_puzzle = build_trace_puzzle(
+        mission_id="mission_1_trace", algorithm=signals.matched_algorithm
+    )
+    patch_puzzle = build_patch_puzzle(
+        mission_id="mission_2_patch", algorithm=signals.matched_algorithm
+    )
+
+    record = GeneratedChapterRecordSchema(
+        chapter_id=f"gen-{uuid.uuid4().hex[:10]}",
+        learner_id=canonical_id,
+        week_label=clean_week[:64],
+        theme=clean_theme[:120],
+        created_at_utc=utc_now_iso(include_microseconds=True),
+        storage_backend=saved_note.storage_backend,
+        s3_key=saved_note.s3_key,
+        ai_source=ai_source,  # type: ignore[arg-type]
+        model_id=model_id,
+        parsed_summary=ParsedDocumentSummarySchema(
+            slides_filename=slides_doc.filename[:160],
+            exercise_filename=sheet_doc.filename[:160] if sheet_doc else None,
+            slide_count=signals.slide_count,
+            total_words=max(1, signals.total_words),
+            extracted_topics=signals.topics,
+            extracted_code_snippets=signals.code_snippets,
+            extracted_exercises=signals.exercise_prompts,
+            matched_algorithm=signals.matched_algorithm,
+        ),
+        storyline=storyline,
+        trace_puzzle=trace_puzzle,
+        patch_puzzle=patch_puzzle,
+    )
+    STORE.save_generated_chapter(canonical_id, record.model_dump())
+    return record
+
+
+@app.get(
+    "/chapters/generated/{learner_id}",
+    response_model=GeneratedChaptersListResponse,
+    tags=["Content"],
+)
+def list_generated_chapters(learner_id: str) -> GeneratedChaptersListResponse:
+    """List storyline chapters generated from uploaded lecture files."""
+    profile = _resolve_profile(learner_id)
+    canonical_id = profile["learner_id"]
+    items = [
+        GeneratedChapterRecordSchema.model_validate(item)
+        for item in STORE.list_generated_chapters(canonical_id, limit=10)
+    ]
+    return GeneratedChaptersListResponse(
+        learner_id=canonical_id,
+        total_chapters=len(items),
+        chapters=items,
     )

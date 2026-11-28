@@ -102,6 +102,7 @@ class PeerQuestStore:
         self._mem_profiles: dict[str, dict[str, Any]] = {}
         self._mem_dreams: dict[str, list[dict[str, Any]]] = {}
         self._mem_notes: dict[str, list[dict[str, Any]]] = {}
+        self._mem_generated_chapters: dict[str, list[dict[str, Any]]] = {}
 
         self._table: Optional[Any] = None
         self._s3: Optional[Any] = None
@@ -208,6 +209,11 @@ class PeerQuestStore:
                 "fold_to_peer": 0,
                 "surface_guess": 0,
             },
+            "monster_distance": 65,
+            "unlocked_missions": ["mission_1_trace"],
+            "completed_missions": [],
+            "mission_mistakes": [],
+            "escaped_vault": False,
             "updated_at_utc": utc_now_iso(),
         }
 
@@ -390,33 +396,82 @@ class PeerQuestStore:
         return [DreamHistoryItemSchema.model_validate(item) for item in mem_items]
 
     # ------------------------------------------------------------------
+    # Generated Storyline Chapters (pk="LEARNER#<learner_id>", sk="GENCHAPTER#<iso>#<id>")
+    # ------------------------------------------------------------------
+
+    def save_generated_chapter(
+        self, learner_id: str, record: dict[str, Any]
+    ) -> None:
+        """Persist one slide-generated storyline chapter in DynamoDB or memory."""
+        payload = deepcopy(record)
+        chapters = self._mem_generated_chapters.setdefault(learner_id, [])
+        chapters.append(deepcopy(payload))
+
+        if self.storage_mode == "dynamodb" and self._table is not None:
+            try:
+                ddb_item = {
+                    "pk": f"LEARNER#{learner_id}",
+                    "sk": f"GENCHAPTER#{payload['created_at_utc']}#{payload['chapter_id']}",
+                    **payload,
+                }
+                self._table.put_item(Item=_to_ddb(ddb_item))
+            except (BotoCoreError, ClientError) as exc:
+                self._fallback_ddb_to_memory("save_generated_chapter", exc)
+
+    def list_generated_chapters(
+        self, learner_id: str, limit: int = 10
+    ) -> list[dict[str, Any]]:
+        """List slide-generated storyline chapters newest-first for a learner."""
+        if self.storage_mode == "dynamodb" and self._table is not None:
+            try:
+                resp = self._table.query(
+                    KeyConditionExpression=Key("pk").eq(f"LEARNER#{learner_id}")
+                    & Key("sk").begins_with("GENCHAPTER#"),
+                    ScanIndexForward=False,
+                    Limit=limit,
+                )
+                return [_strip_keys(item) for item in resp.get("Items", [])]
+            except (BotoCoreError, ClientError) as exc:
+                self._fallback_ddb_to_memory("list_generated_chapters", exc)
+
+        mem_items = sorted(
+            self._mem_generated_chapters.get(learner_id, []),
+            key=lambda item: item["created_at_utc"],
+            reverse=True,
+        )[:limit]
+        return deepcopy(mem_items)
+
+    # ------------------------------------------------------------------
     # Demo Reset
     # ------------------------------------------------------------------
 
     def reset_learner_profile(
         self, learner_id: str, initial_mastery: dict[str, int]
     ) -> tuple[dict[str, Any], int, int]:
-        """Restore initial learner profile and clear Dreamer history and cached sessions."""
+        """Restore initial learner profile and clear Dreamer history, generated chapters, and sessions."""
         cleared_mem_dreams = len(self._mem_dreams.pop(learner_id, []))
+        self._mem_generated_chapters.pop(learner_id, None)
         cleared_ddb_dreams = 0
 
         if self.storage_mode == "dynamodb" and self._table is not None:
             try:
-                query_kwargs: dict[str, Any] = {
-                    "KeyConditionExpression": Key("pk").eq(f"LEARNER#{learner_id}")
-                    & Key("sk").begins_with("DREAM#"),
-                }
-                while True:
-                    resp = self._table.query(**query_kwargs)
-                    for item in resp.get("Items", []):
-                        self._table.delete_item(
-                            Key={"pk": item["pk"], "sk": item["sk"]}
-                        )
-                        cleared_ddb_dreams += 1
-                    last_key = resp.get("LastEvaluatedKey")
-                    if not last_key:
-                        break
-                    query_kwargs["ExclusiveStartKey"] = last_key
+                for sk_prefix in ("DREAM#", "GENCHAPTER#"):
+                    query_kwargs: dict[str, Any] = {
+                        "KeyConditionExpression": Key("pk").eq(f"LEARNER#{learner_id}")
+                        & Key("sk").begins_with(sk_prefix),
+                    }
+                    while True:
+                        resp = self._table.query(**query_kwargs)
+                        for item in resp.get("Items", []):
+                            self._table.delete_item(
+                                Key={"pk": item["pk"], "sk": item["sk"]}
+                            )
+                            if sk_prefix == "DREAM#":
+                                cleared_ddb_dreams += 1
+                        last_key = resp.get("LastEvaluatedKey")
+                        if not last_key:
+                            break
+                        query_kwargs["ExclusiveStartKey"] = last_key
             except (BotoCoreError, ClientError) as exc:
                 self._fallback_ddb_to_memory("reset_learner_profile", exc)
 

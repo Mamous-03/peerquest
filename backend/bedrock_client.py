@@ -17,8 +17,10 @@ from backend.schemas import (
     BlindSpotSchema,
     DreamBlueprintSchema,
     DreamStageSchema,
+    GeneratedStorylinePayload,
     PeerResponseSchema,
     PrunedLogSchema,
+    StoryMissionPlanSchema,
     VerifierResultSchema,
 )
 
@@ -298,7 +300,11 @@ class PeerQuestBedrockClient:
         if demo_mode or not providers:
             return fallback_factory(), "demo_fallback", "deterministic-fallback"
 
-        max_tokens = 1400 if schema_cls is DreamBlueprintSchema else 700
+        max_tokens = (
+            1400
+            if schema_cls in (DreamBlueprintSchema, GeneratedStorylinePayload)
+            else 700
+        )
         last_model_id = model_id
 
         for idx, active_provider in enumerate(providers):
@@ -809,3 +815,104 @@ class PeerQuestBedrockClient:
             fallback_factory=fallback,
             demo_mode=demo_mode,
         )
+
+    def generate_storyline_chapter(
+        self,
+        week_label: str,
+        theme: str,
+        topics: list[str],
+        exercise_prompts: list[str],
+        matched_algorithm: str,
+        demo_mode: bool = False,
+    ) -> tuple[GeneratedStorylinePayload, str, str]:
+        """Generate an adventure chapter and 4 matching missions from parsed slide topics."""
+        topic_summary = ", ".join(topics[:4]) if topics else "Algorithms & Loop Bounds"
+        slots = [
+            (
+                "mission_1_trace",
+                "trace",
+                "Door 1: Pointer Trace Lock",
+                "Predict every loop pointer step to stop the monster at Gate 1.",
+            ),
+            (
+                "mission_2_patch",
+                "patch",
+                "Door 2: Bridge Patch Repair",
+                "Reorder the broken blocks and fix the loop guard before the bridge drops.",
+            ),
+            (
+                "mission_3_teach_alex",
+                "teach_alex",
+                "Door 3: Outsmart Alex's Draft",
+                "Pin Alex's hidden bug, prove it with a failing input, and hold firm.",
+            ),
+            (
+                "mission_4_dreamer_boss",
+                "dreamer_boss",
+                "Door 4: Dreamer's Boss Flaw",
+                "Beat the custom boss flaw Dreamer built from your past mistakes.",
+            ),
+        ]
+
+        def fallback() -> GeneratedStorylinePayload:
+            return GeneratedStorylinePayload(
+                chapter_title=f"{week_label}: {theme}"[:140],
+                storyline_title=theme[:140],
+                monster_name="The Off-by-One Glitch Hound",
+                storyline_hook=(
+                    f"The Glitch Hound sealed {week_label} inside {theme}. "
+                    f"Clear all 4 missions on {topic_summary} with Alex to unlock the exit."
+                )[:400],
+                final_escape_message=f"You escaped {theme} and mastered {topic_summary}."[:300],
+                missions=[
+                    StoryMissionPlanSchema(
+                        mission_number=idx,
+                        mission_id=mid,
+                        mission_type=mtype,  # type: ignore[arg-type]
+                        title=title,
+                        story_beat=beat,
+                        objective=f"Apply {topic_summary} to clear {title}."[:240],
+                    )
+                    for idx, (mid, mtype, title, beat) in enumerate(slots, start=1)
+                ],
+            )
+
+        system_prompt = (
+            "You are the PeerQuest Adventure Designer. Turn parsed university lecture topics into an exciting "
+            "4-mission escape chapter with a monster chase storyline. Return strictly ONE JSON object matching "
+            "GeneratedStorylinePayload with keys: chapter_title, storyline_title, monster_name, storyline_hook, "
+            "final_escape_message, and missions (exact 4 items). The 4 mission items MUST keep these exact "
+            "mission_number, mission_id, and mission_type values in order: "
+            "1: mission_1_trace (trace), 2: mission_2_patch (patch), "
+            "3: mission_3_teach_alex (teach_alex), 4: mission_4_dreamer_boss (dreamer_boss)."
+            + PLAIN_ENGLISH_RULES
+        )
+        user_prompt = json.dumps(
+            {
+                "week_label": week_label,
+                "requested_theme": theme,
+                "extracted_topics": topics[:6],
+                "exercise_prompts": exercise_prompts[:5],
+                "matched_algorithm": matched_algorithm,
+            }
+        )
+        raw_story, ai_source, used_model = self.generate_structured(
+            model_id=self.primary_model_id,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            schema_cls=GeneratedStorylinePayload,
+            fallback_factory=fallback,
+            demo_mode=demo_mode,
+        )
+        normalized_missions = [
+            raw_story.missions[idx].model_copy(
+                update={
+                    "mission_number": idx + 1,
+                    "mission_id": slots[idx][0],
+                    "mission_type": slots[idx][1],
+                }
+            )
+            for idx in range(4)
+        ]
+        enforced = raw_story.model_copy(update={"missions": normalized_missions})
+        return enforced, ai_source, used_model

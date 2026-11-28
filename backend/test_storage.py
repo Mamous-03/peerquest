@@ -20,8 +20,64 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 import backend.main as main_module
-from backend.schemas import StepLogEntry
+from backend.parser import extract_course_signals, extract_document_text
+from backend.schemas import StepLogEntry, TraceStepSubmission
 from backend.storage import PeerQuestStore, _from_ddb, _to_ddb
+from backend.verifier import grade_patch_mission, grade_trace_mission
+
+
+def _build_minimal_pdf(text: str) -> bytes:
+    """Build a valid single-page PDF byte stream readable by pypdf without extra tools."""
+    ops = ["BT", "/F1 12 Tf", "72 720 Td"]
+    for idx, line in enumerate(text.splitlines()):
+        escaped = line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+        if idx > 0:
+            ops.append("0 -16 Td")
+        ops.append(f"({escaped}) Tj")
+    ops.append("ET")
+    stream = "\n".join(ops).encode("latin-1")
+    objects = [
+        b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n",
+        b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n",
+        b"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj\n",
+        f"4 0 obj << /Length {len(stream)} >>\nstream\n".encode("ascii") + stream + b"\nendstream\nendobj\n",
+        b"5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for obj in objects:
+        offsets.append(len(out))
+        out.extend(obj)
+    xref_pos = len(out)
+    out.extend(f"xref\n0 {len(offsets)}\n0000000000 65535 f \n".encode("ascii"))
+    for off in offsets[1:]:
+        out.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    out.extend(
+        f"trailer << /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii")
+    )
+    return bytes(out)
+
+
+def _multipart_form_body(
+    fields: dict[str, str],
+    files: list[tuple[str, str, str, bytes]],
+) -> tuple[bytes, str]:
+    """Build a standard RFC-7578 multipart/form-data payload using stdlib only."""
+    boundary = "----PeerQuestTestBoundary7MA4YWxkTrZu0gW"
+    lines: list[bytes] = []
+    for name, value in fields.items():
+        lines.append(f"--{boundary}\r\n".encode("ascii"))
+        lines.append(f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode("utf-8"))
+        lines.append(value.encode("utf-8") + b"\r\n")
+    for field_name, filename, content_type, data in files:
+        lines.append(f"--{boundary}\r\n".encode("ascii"))
+        lines.append(
+            f'Content-Disposition: form-data; name="{field_name}"; filename="{filename}"\r\n'.encode("utf-8")
+        )
+        lines.append(f"Content-Type: {content_type}\r\n\r\n".encode("ascii"))
+        lines.append(data + b"\r\n")
+    lines.append(f"--{boundary}--\r\n".encode("ascii"))
+    return b"".join(lines), f"multipart/form-data; boundary={boundary}"
 
 
 def _assert(condition: bool, message: str) -> None:
@@ -58,6 +114,37 @@ def _http_request(
     )
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode("utf-8")
+            resp_headers = {k.lower(): v for k, v in resp.headers.items()}
+            return resp.status, resp_headers, json.loads(raw)
+    except urllib.error.HTTPError as err:
+        raw = err.read().decode("utf-8")
+        resp_headers = {k.lower(): v for k, v in err.headers.items()}
+        try:
+            body = json.loads(raw)
+        except json.JSONDecodeError:
+            body = raw
+        return err.code, resp_headers, body
+
+
+def _http_multipart_request(
+    base_url: str,
+    path: str,
+    body_bytes: bytes,
+    content_type: str,
+) -> tuple[int, dict[str, str], Any]:
+    headers = {
+        "Accept": "application/json",
+        "Content-Type": content_type,
+    }
+    req = urllib.request.Request(
+        f"{base_url}{path}",
+        data=body_bytes,
+        headers=headers,
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
             raw = resp.read().decode("utf-8")
             resp_headers = {k.lower(): v for k, v in resp.headers.items()}
             return resp.status, resp_headers, json.loads(raw)
@@ -175,8 +262,76 @@ def test_storage_unit_memory_and_ddb_helpers() -> None:
     print("[PASS] PeerQuestStore unit helpers, memory round-trip, and CORS_ORIGINS parsing")
 
 
+def test_parser_and_deterministic_mission_graders() -> None:
+    """Verify real PDF/TXT parsing and deterministic Mission 1/2 Python graders."""
+    pdf_bytes = _build_minimal_pdf(
+        "Week 2: Insertion Sort\nExercise 1: Check index j >= 0 boundary on sorted prefix."
+    )
+    parsed_pdf = extract_document_text("week2_slides.pdf", pdf_bytes)
+    _assert(parsed_pdf.file_type == "pdf", f"Expected pdf type, got {parsed_pdf.file_type}")
+    _assert(parsed_pdf.page_count == 1, f"Expected 1 PDF page, got {parsed_pdf.page_count}")
+    _assert("Insertion Sort" in parsed_pdf.text, "PDF text missing Insertion Sort heading")
+
+    parsed_txt = extract_document_text(
+        "sheet.txt",
+        b"Exercise 2: Fix insertion_sort(arr) loop while j >= 0.",
+    )
+    _assert(parsed_txt.file_type == "txt" and "Exercise 2" in parsed_txt.text, "TXT parse failed")
+
+    bad_ext_rejected = False
+    try:
+        extract_document_text("malware.exe", b"MZ")
+    except ValueError:
+        bad_ext_rejected = True
+    _assert(bad_ext_rejected, "Unsupported upload extension must raise ValueError")
+
+    signals = extract_course_signals(parsed_pdf.text, parsed_txt.text, slide_count=parsed_pdf.page_count)
+    _assert(
+        signals.matched_algorithm == "insertion_sort",
+        f"Expected insertion_sort match, got {signals.matched_algorithm}",
+    )
+    _assert(len(signals.topics) >= 1 and len(signals.exercise_prompts) >= 1, "Course signal extraction empty")
+
+    # Deterministic Mission 1 (Trace Lock) grader
+    bad_trace = grade_trace_mission(
+        [1, 3, 5, 7],
+        7,
+        [
+            TraceStepSubmission(left=0, right=3, mid=1, next_action="go_left"),
+            TraceStepSubmission(left=2, right=3, mid=2, next_action="go_right"),
+            TraceStepSubmission(left=3, right=3, mid=3, next_action="found"),
+        ],
+    )
+    _assert(bad_trace[0] is False and bad_trace[1] == 2 and len(bad_trace[4]) == 1, "Bad trace step must fail deterministically")
+
+    good_trace = grade_trace_mission(
+        [1, 3, 5, 7],
+        7,
+        [
+            TraceStepSubmission(left=0, right=3, mid=1, next_action="go_right"),
+            TraceStepSubmission(left=2, right=3, mid=2, next_action="go_right"),
+            TraceStepSubmission(left=3, right=3, mid=3, next_action="found"),
+        ],
+    )
+    _assert(good_trace[0] is True and good_trace[1] == 3 and good_trace[4] == [], "Exact trace steps must pass")
+
+    # Deterministic Mission 2 (Bridge Patch) grader
+    bad_patch = grade_patch_mission(["b_init", "b_mid", "b_cmp", "b_ret"], "cond_lt", algorithm="binary_search")
+    _assert(
+        bad_patch[0] is False and bad_patch[1] is True and bad_patch[2] is False and len(bad_patch[4]) >= 1,
+        "Strict < condition must fail single-element Python check",
+    )
+
+    good_patch = grade_patch_mission(["b_init", "b_mid", "b_cmp", "b_ret"], "cond_le", algorithm="binary_search")
+    _assert(
+        good_patch[0] is True and good_patch[1] is True and good_patch[2] is True and len(good_patch[3]) == 3,
+        "Valid block order and left <= right guard must pass all 3 Python checks",
+    )
+    print("[PASS] Deterministic PDF/TXT parser and Mission 1/2 Python graders")
+
+
 def test_memory_api_persistence_and_reset() -> None:
-    """Test restart reload, mastery carryover, reset, sharp length >= 15, and notes in memory mode."""
+    """Test restart reload, 4-mission arc, deterministic graders, PDF upload, carryover, reset, and notes."""
     original_store = main_module.STORE
     main_module.STORE = PeerQuestStore(use_memory=True)
     main_module.SESSIONS.clear()
@@ -200,26 +355,97 @@ def test_memory_api_persistence_and_reset() -> None:
             _assert("openrouter_configured" in health, "Missing openrouter_configured in /health")
             _assert(bool(health["openrouter_model"]), "Missing openrouter_model in /health")
 
-            # 0. Check GET /chapters lecture_material + initial GET /learner/student_a/roadmap
+            # 0. Check GET /chapters (no passive lecture_material) + initial 4-mission roadmap
             st_ch, _, ch_data = _http_request(base_url, "GET", "/chapters")
             _assert(st_ch == 200 and len(ch_data["chapters"]) == 3, "GET /chapters failed")
             _assert(
-                all(ch.get("lecture_material") is not None for ch in ch_data["chapters"]),
-                "Every chapter must include lecture_material",
+                all(ch.get("lecture_material") is None for ch in ch_data["chapters"]),
+                "Passive lecture_material must stay omitted/null on Week 1 chapters",
             )
 
             st_rm0, _, rm_init = _http_request(base_url, "GET", "/learner/student_a/roadmap")
             _assert(st_rm0 == 200, f"Initial roadmap failed: {st_rm0}")
+            _assert(rm_init["storyline_title"] == "Escape the Glitch Vault", "Unexpected storyline_title")
+            _assert(rm_init["monster_distance"] == 65, f"Expected initial monster_distance=65, got {rm_init['monster_distance']}")
+            _assert(rm_init["escaped_vault"] is False, "Initial escaped_vault must be False")
             _assert(len(rm_init["weeks"]) == 3, f"Expected 3 weeks, got {len(rm_init['weeks'])}")
             _assert(not rm_init["weeks"][0]["locked"], "Week 1 must start unlocked")
             _assert(rm_init["weeks"][1]["locked"] and rm_init["weeks"][2]["locked"], "Weeks 2 and 3 must be locked")
             _assert(rm_init["completion_pct"] == 0, "Initial completion_pct must be 0")
             m_week1 = rm_init["weeks"][0]["missions"]
-            _assert(m_week1[0]["status"] == "unlocked" and not m_week1[0]["locked"], "Mission 1 must start unlocked")
-            _assert(m_week1[1]["locked"] and m_week1[2]["locked"], "Missions 2 and 3 must start locked")
+            _assert(len(m_week1) == 4, f"Expected 4 missions in Week 1, got {len(m_week1)}")
+            _assert(m_week1[0]["mission_id"] == "mission_1_trace" and m_week1[0]["status"] == "unlocked" and not m_week1[0]["locked"], "Mission 1 must start unlocked")
+            _assert(m_week1[0]["trace_puzzle"] is not None, "Mission 1 must embed trace_puzzle")
+            _assert(m_week1[1]["mission_id"] == "mission_2_patch" and m_week1[1]["locked"] and m_week1[1]["patch_puzzle"] is not None, "Mission 2 must start locked with patch_puzzle")
+            _assert(m_week1[2]["mission_id"] == "mission_3_teach_alex" and m_week1[2]["locked"], "Mission 3 must start locked")
+            _assert(m_week1[3]["mission_id"] == "mission_4_dreamer_boss" and m_week1[3]["locked"], "Mission 4 must start locked")
             _assert(rm_init["dreamer_flaw_choice"]["source"] == "initial_profile", "Expected initial_profile flaw source")
 
-            # 1. Start student_a Path A session
+            # 0b. Mission 1 (Trace Lock): mistake moves Glitch Hound closer, pass unlocks Mission 2
+            st_m1_bad, _, m1_bad = _http_request(
+                base_url,
+                "POST",
+                "/mission/trace",
+                payload={
+                    "learner_id": "student_a",
+                    "steps": [
+                        {"left": 0, "right": 3, "mid": 1, "next_action": "go_left"},
+                        {"left": 2, "right": 3, "mid": 2, "next_action": "go_right"},
+                        {"left": 3, "right": 3, "mid": 3, "next_action": "found"},
+                    ],
+                },
+            )
+            _assert(st_m1_bad == 200 and m1_bad["passed"] is False, "Wrong trace step should fail")
+            _assert(m1_bad["monster_distance"] == 55, f"Expected monster_distance=55 after trace fail, got {m1_bad['monster_distance']}")
+            _assert(len(m1_bad["mistakes_logged"]) >= 1, "Trace failure must log mistake")
+
+            st_m1_ok, _, m1_ok = _http_request(
+                base_url,
+                "POST",
+                "/mission/trace",
+                payload={
+                    "learner_id": "student_a",
+                    "steps": [
+                        {"left": 0, "right": 3, "mid": 1, "next_action": "go_right"},
+                        {"left": 2, "right": 3, "mid": 2, "next_action": "go_right"},
+                        {"left": 3, "right": 3, "mid": 3, "next_action": "found"},
+                    ],
+                },
+            )
+            _assert(st_m1_ok == 200 and m1_ok["passed"] is True, "Correct trace steps should pass")
+            _assert(m1_ok["monster_distance"] == 70, f"Expected monster_distance=70 after trace pass, got {m1_ok['monster_distance']}")
+            _assert("mission_2_patch" in m1_ok["unlocked_missions"], "Mission 2 must unlock after Mission 1 pass")
+
+            # 0c. Mission 2 (Bridge Patch): wrong guard fails Python tests, right guard unlocks Mission 3
+            st_m2_bad, _, m2_bad = _http_request(
+                base_url,
+                "POST",
+                "/mission/patch",
+                payload={
+                    "learner_id": "student_a",
+                    "ordered_block_ids": ["b_init", "b_mid", "b_cmp", "b_ret"],
+                    "selected_condition_id": "cond_lt",
+                },
+            )
+            _assert(st_m2_bad == 200 and m2_bad["passed"] is False, "Wrong patch guard must fail")
+            _assert(m2_bad["monster_distance"] == 60, f"Expected monster_distance=60 after patch fail, got {m2_bad['monster_distance']}")
+            _assert(len(m2_bad["mistakes_logged"]) >= 1, "Patch failure must log mistake")
+
+            st_m2_ok, _, m2_ok = _http_request(
+                base_url,
+                "POST",
+                "/mission/patch",
+                payload={
+                    "learner_id": "student_a",
+                    "ordered_block_ids": ["b_init", "b_mid", "b_cmp", "b_ret"],
+                    "selected_condition_id": "cond_le",
+                },
+            )
+            _assert(st_m2_ok == 200 and m2_ok["passed"] is True, "Valid patch must pass")
+            _assert(m2_ok["monster_distance"] == 75, f"Expected monster_distance=75 after patch pass, got {m2_ok['monster_distance']}")
+            _assert("mission_3_teach_alex" in m2_ok["unlocked_missions"], "Mission 3 must unlock after Mission 2 pass")
+
+            # 1. Start student_a Path A session (Mission 3 Teach Alex)
             st_start, _, start_a = _http_request(
                 base_url,
                 "POST",
@@ -327,6 +553,14 @@ def test_memory_api_persistence_and_reset() -> None:
                 payload={"session_id": sid_a, "demo_mode": True},
             )
             _assert(st_dr == 200, "Dream failed")
+            _assert(
+                len(dr_resp["cross_mission_mistakes"]) >= 3,
+                f"Expected cross-mission mistakes from Missions 1-3, got {dr_resp['cross_mission_mistakes']}",
+            )
+            _assert(
+                dr_resp["monster_distance"] == 87,
+                f"Expected monster_distance=87 after Mission 3 hold_firm, got {dr_resp['monster_distance']}",
+            )
 
             # 2. Check Performance Monitor GET /learner/student_a/progress
             st_prog, _, prog_a = _http_request(base_url, "GET", "/learner/student_a/progress")
@@ -353,15 +587,23 @@ def test_memory_api_persistence_and_reset() -> None:
             st_rm_a, _, rm_a = _http_request(base_url, "GET", "/learner/student_a/roadmap")
             _assert(st_rm_a == 200, f"Path A roadmap failed: {st_rm_a}")
             m_a = rm_a["weeks"][0]["missions"]
-            _assert(m_a[0]["status"] == "completed", "Mission 1 must be completed after Path A")
+            _assert(m_a[0]["status"] == "completed", "Mission 1 must be completed")
+            _assert(m_a[1]["status"] == "completed", "Mission 2 must be completed")
+            _assert(m_a[2]["status"] == "completed", "Mission 3 (Teach Alex) must be completed after Path A")
             _assert(
-                m_a[1]["status"] == "unlocked" and not m_a[1]["locked"],
-                "Mission 2 (Insertion Sort Gate) must unlock after Path A",
+                m_a[3]["status"] == "unlocked" and not m_a[3]["locked"],
+                "Mission 4 (Dreamer Boss) must unlock after Path A",
             )
+            _assert(rm_a["completion_pct"] == 75, f"Expected 75% Week 1 completion, got {rm_a['completion_pct']}")
+            _assert(rm_a["monster_distance"] == 87, f"Expected roadmap monster_distance=87, got {rm_a['monster_distance']}")
             _assert(
                 rm_a["dreamer_flaw_choice"]["source"] == "dreamer_history"
                 and rm_a["dreamer_flaw_choice"]["next_chapter_id"] == "chapter_2a_insertion_sort",
                 "Dreamer flaw choice must target chapter_2a_insertion_sort",
+            )
+            _assert(
+                len(rm_a["dreamer_flaw_choice"]["based_on_mistakes"]) >= 3,
+                "Dreamer flaw choice must retain cross-mission mistakes",
             )
 
             # 3. Cross-session mastery carryover into Chapter 2A
@@ -394,6 +636,11 @@ def test_memory_api_persistence_and_reset() -> None:
             _assert(all(v == 0 for v in prog_after["mastery_delta"].values()), "Mastery deltas must be 0 after reset")
             _assert(prog_after["sessions_completed"] == 0, "sessions_completed must be 0 after reset")
             _assert(prog_after["recent_dreams"] == [], "recent_dreams must be empty after reset")
+
+            st_rm_rst, _, rm_rst = _http_request(base_url, "GET", "/learner/student_a/roadmap")
+            _assert(st_rm_rst == 200 and rm_rst["monster_distance"] == 65, "Reset must restore monster_distance=65")
+            _assert(rm_rst["escaped_vault"] is False and rm_rst["completion_pct"] == 0, "Reset must restore initial Week 1 mission progress")
+            _assert(rm_rst["weeks"][0]["missions"][1]["locked"] is True, "Reset must re-lock Mission 2")
 
             # 5. Path B blind spot carryover + reset on student_b
             _, _, start_b = _http_request(
@@ -448,9 +695,10 @@ def test_memory_api_persistence_and_reset() -> None:
             _assert(st_rm_b == 200, f"Path B roadmap failed: {st_rm_b}")
             m_b = rm_b["weeks"][0]["missions"]
             _assert(
-                m_b[2]["status"] == "unlocked" and not m_b[2]["locked"],
-                "Mission 3 (Targeted Pushback Drill) must unlock after Path B",
+                m_b[3]["status"] == "unlocked" and not m_b[3]["locked"],
+                "Mission 4 (Dreamer Boss) must unlock after Path B Dreamer",
             )
+            _assert(rm_b["monster_distance"] == 50, f"Expected monster_distance=50 after fold_to_peer, got {rm_b['monster_distance']}")
             _assert(
                 rm_b["dreamer_flaw_choice"]["next_chapter_id"] == "chapter_2b_pushback_drill",
                 "Dreamer flaw choice must target chapter_2b_pushback_drill",
@@ -512,7 +760,58 @@ def test_memory_api_persistence_and_reset() -> None:
             st_404_del, _, _ = _http_request(base_url, "DELETE", "/notes/unknown_student/note-1")
             _assert(st_404_del == 404, f"Expected 404 for unknown learner delete, got {st_404_del}")
 
-        print("[PASS] Memory-mode persistence, reload, cross-session progress, reset, and notes")
+            # 7. Upload PDF slides + TXT exercise sheet -> generate 4-mission chapter & clear on reset
+            pdf_slides = _build_minimal_pdf(
+                "Week 2: Insertion Sort\nExercise 1: Check index j >= 0 boundary on sorted prefix."
+            )
+            body_bytes, content_type = _multipart_form_body(
+                fields={
+                    "learner_id": "student_a",
+                    "week_label": "Week 2",
+                    "theme": "Escape the Glitch Vault",
+                    "demo_mode": "true",
+                },
+                files=[
+                    ("slides_file", "week2_slides.pdf", "application/pdf", pdf_slides),
+                    ("exercise_file", "sheet2.txt", "text/plain", b"Exercise 2: insertion_sort(arr) while j >= 0."),
+                ],
+            )
+            st_gen, _, gen_rec = _http_multipart_request(
+                base_url, "/chapters/generate", body_bytes, content_type
+            )
+            _assert(st_gen == 200, f"POST /chapters/generate failed: {st_gen} {gen_rec}")
+            _assert(
+                gen_rec["parsed_summary"]["matched_algorithm"] == "insertion_sort",
+                f"Expected insertion_sort match, got {gen_rec['parsed_summary']}",
+            )
+            _assert(len(gen_rec["storyline"]["missions"]) == 4, "Generated chapter must have 4 missions")
+
+            st_gen_list, _, gen_list = _http_request(
+                base_url, "GET", "/chapters/generated/student_a"
+            )
+            _assert(
+                st_gen_list == 200 and gen_list["total_chapters"] == 1,
+                f"Expected 1 generated chapter, got {gen_list}",
+            )
+
+            st_rm_gen, _, rm_gen = _http_request(base_url, "GET", "/learner/student_a/roadmap")
+            _assert(st_rm_gen == 200 and len(rm_gen["generated_chapters"]) == 1, "Roadmap missing generated chapter")
+            _assert(
+                not rm_gen["weeks"][1]["locked"] and len(rm_gen["weeks"][1]["missions"]) == 4,
+                "Generated Week 2 must unlock on roadmap with 4 missions",
+            )
+
+            # Confirm learner reset clears generated chapters too
+            _http_request(base_url, "POST", "/learner/student_a/reset")
+            st_gen_cleared, _, gen_cleared = _http_request(
+                base_url, "GET", "/chapters/generated/student_a"
+            )
+            _assert(
+                st_gen_cleared == 200 and gen_cleared["total_chapters"] == 0,
+                "Reset must clear generated chapters",
+            )
+
+        print("[PASS] Memory-mode persistence, 4-mission arc, PDF upload generator, reset, and notes")
     finally:
         main_module.STORE = original_store
         main_module.SESSIONS.clear()
@@ -678,8 +977,9 @@ def test_live_aws_persistence_and_notes() -> None:
 
 
 def main() -> int:
-    """Run all Milestone 3 storage, progress monitor, notes, and reset tests."""
+    """Run all Milestone 3 storage, mission grader, progress monitor, notes, and reset tests."""
     test_storage_unit_memory_and_ddb_helpers()
+    test_parser_and_deterministic_mission_graders()
     test_memory_api_persistence_and_reset()
     test_live_aws_persistence_and_notes()
     print("ALL PEERQUEST STORAGE TESTS PASSED.")

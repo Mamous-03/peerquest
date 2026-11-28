@@ -128,15 +128,9 @@ Returns all public chapter definitions (omits the answer-key `bug_line`) and bot
       "mission_brief": "Help Alex find why a number can go missing in a sorted list. Pin the line, show a test that fails, and explain why your fix stops.",
       "practical_example": "A library app searches sorted book IDs. It must still check the ID when just one book is left in the search range.",
       "week_number": 1,
-      "week_title": "Week 1: Search & Loop Bounds",
-      "mission_number": 1,
-      "lecture_material": {
-        "topic": "Binary Search & Closed Intervals",
-        "summary": "Binary search splits a sorted range [left, right] in half on every step.",
-        "key_rule": "Keep while left <= right when [left, right] includes both ends.",
-        "worked_example": "On arr=[5], target=5: left=0, right=0. Only left <= right enters the loop and checks arr[0].",
-        "common_trap": "Using strict left < right skips the last unchecked element."
-      }
+      "week_title": "Week 1: Escape the Glitch Vault",
+      "mission_number": 3,
+      "lecture_material": null
     }
   ],
   "demo_profiles": [
@@ -534,6 +528,12 @@ Path routing:
     "recommended_focus": "Transfer boundary discipline to index-0 shifting in Insertion Sort Gate."
   },
   "unlocked_chapter": { "...": "PublicChapterSchema for Chapter 2A or 2B" },
+  "cross_mission_mistakes": [
+    "Mission 1 Trace Step 1: expected left=0, right=3, mid=1, action=go_right (got action=go_left).",
+    "Mission 2 Patch: Strict < skips single-element intervals (actual=-1, expected=0).",
+    "Mission 3 Teach Alex: false-positive pin on valid line 5 (Logic / Comparison)."
+  ],
+  "monster_distance": 87,
   "ai_source": "bedrock",
   "model_id": "eu.amazon.nova-pro-v1:0",
   "step_log": { "...": "StepLogEntry" }
@@ -756,7 +756,7 @@ Lets the student ask AI peer Alex questions during an active mission (Screen 3).
 
 ### 16. `GET /learner/{learner_id}/roadmap`
 
-Returns the learner's course overview across weeks (Screen 1), unlocked/completed/locked missions (Screen 2), and the next AI peer flaw chosen by Dreamer from previous logged mistakes (Screen 5).
+Returns the learner's course overview across weeks (Screen 1), unlocked/completed/locked 4-mission vault escape steps and Glitch Hound chase distance (Screen 2), AI-generated chapters from uploaded PDFs, and the Boss Flaw chosen by Dreamer from mistakes across Missions 1 to 3 (Screen 5).
 
 **Response `200 OK`:**
 
@@ -765,38 +765,47 @@ Returns the learner's course overview across weeks (Screen 1), unlocked/complete
   "course": "TUM CIT · Grundlagen: Algorithmen und Datenstrukturen (IN0007)",
   "learner": { "...": "LearnerProfileSummarySchema" },
   "storage_mode": "dynamodb",
-  "completed_count": 1,
-  "total_missions": 3,
-  "completion_pct": 33,
+  "storyline_title": "Escape the Glitch Vault",
+  "monster_name": "The Off-by-One Glitch Hound",
+  "monster_distance": 75,
+  "escaped_vault": false,
+  "completed_count": 2,
+  "total_missions": 4,
+  "completion_pct": 50,
   "weeks": [
     {
       "week_number": 1,
-      "title": "Week 1: Search & Loop Bounds",
-      "subtitle": "3 interactive missions with Alex",
+      "title": "Week 1: Escape the Glitch Vault",
+      "subtitle": "4-mission monster escape (Trace -> Patch -> Teach Alex -> Dreamer Boss)",
       "status": "unlocked",
       "locked": false,
       "coming_soon": false,
       "missions": [
         {
+          "mission_id": "mission_1_trace",
+          "mission_type": "trace",
           "chapter_id": "chapter_1_binary_search",
           "slug": "binary_search_vault",
           "mission_number": 1,
-          "title": "Chapter 1: Binary Search Vault",
-          "room_name": "Binary Search Vault",
-          "difficulty": "Core",
+          "title": "Door 1: Pointer Trace Lock",
+          "room_name": "Gate 1 · Trace Lock",
+          "difficulty": "Step 1",
           "status": "completed",
           "locked": false,
-          "unlock_condition": "Always unlocked (Entry Chapter)",
-          "mission_brief": "...",
+          "unlock_condition": "Always unlocked (Mission 1)",
+          "story_beat": "The Glitch Hound blocks Gate 1. Trace every array pointer step to crack the lock.",
+          "mission_brief": "Predict left, right, mid, and the branch action for every binary search step.",
           "practical_example": "...",
-          "flaw_focus": "Loop boundary condition on 1-element intervals"
+          "flaw_focus": "Pointer trace across closed intervals",
+          "trace_puzzle": { "...": "TracePuzzleSchema" },
+          "patch_puzzle": null
         }
       ]
     },
     {
       "week_number": 2,
       "title": "Week 2: Sorting & Invariants",
-      "subtitle": "Coming soon",
+      "subtitle": "Upload slides or finish Week 1",
       "status": "locked",
       "locked": true,
       "coming_soon": true,
@@ -812,9 +821,110 @@ Returns the learner's course overview across weeks (Screen 1), unlocked/complete
     "based_on_mistakes": ["..."],
     "source": "dreamer_history"
   },
+  "generated_chapters": [],
   "updated_at_utc": "2026-11-28T13:10:00Z"
 }
 ```
+
+---
+
+### 17. `POST /mission/trace`
+
+Deterministically grades Mission 1 (Trace Lock) in Python without calling any LLM. Passing pushes the Glitch Hound back (`monster_distance + 15`) and unlocks `mission_2_patch`. Wrong steps log the mistake for Dreamer and move the Glitch Hound closer (`monster_distance - 10`).
+
+**Request Body:**
+
+```json
+{
+  "learner_id": "student_a",
+  "mission_id": "mission_1_trace",
+  "chapter_id": "chapter_1_binary_search",
+  "steps": [
+    { "left": 0, "right": 3, "mid": 1, "next_action": "go_right" },
+    { "left": 2, "right": 3, "mid": 2, "next_action": "go_right" },
+    { "left": 3, "right": 3, "mid": 3, "next_action": "found" }
+  ]
+}
+```
+
+**Response `200 OK`:**
+
+```json
+{
+  "learner_id": "student_a",
+  "mission_id": "mission_1_trace",
+  "passed": true,
+  "correct_count": 3,
+  "total_steps": 3,
+  "step_results": [],
+  "mistakes_logged": [],
+  "monster_distance": 80,
+  "unlocked_missions": ["mission_1_trace", "mission_2_patch"],
+  "completed_missions": ["mission_1_trace"],
+  "next_mission_id": "mission_2_patch",
+  "story_feedback": "Door 1 opened! You traced every pointer step accurately and pushed the Glitch Hound back."
+}
+```
+
+---
+
+### 18. `POST /mission/patch`
+
+Deterministically grades Mission 2 (Bridge Patch) across 3 Python test cases (empty array, 1-element target match, sorted multi-element lookup) without calling any LLM. Passing pushes the Glitch Hound back (`monster_distance + 15`) and unlocks `mission_3_teach_alex`. Failing logs the boundary mistake for Dreamer (`monster_distance - 10`).
+
+**Request Body:**
+
+```json
+{
+  "learner_id": "student_a",
+  "mission_id": "mission_2_patch",
+  "chapter_id": "chapter_1_binary_search",
+  "ordered_block_ids": ["b_init", "b_mid", "b_cmp", "b_ret"],
+  "selected_condition_id": "cond_le"
+}
+```
+
+**Response `200 OK`:**
+
+```json
+{
+  "learner_id": "student_a",
+  "mission_id": "mission_2_patch",
+  "passed": true,
+  "order_correct": true,
+  "condition_correct": true,
+  "test_results": [],
+  "mistakes_logged": [],
+  "monster_distance": 95,
+  "unlocked_missions": ["mission_1_trace", "mission_2_patch", "mission_3_teach_alex"],
+  "completed_missions": ["mission_1_trace", "mission_2_patch"],
+  "next_mission_id": "mission_3_teach_alex",
+  "story_feedback": "Bridge repaired! All 3 Python checks passed and Door 2 unlocked."
+}
+```
+
+---
+
+### 19. `POST /chapters/generate`
+
+Accepts `multipart/form-data` with `.pdf`, `.txt`, or `.md` lecture slides (`slides_file`) and an optional exercise sheet (`exercise_file`). Parses text deterministically in `parser.py`, stores the extracted material to S3/memory notes, generates a 4-mission storyline chapter via Bedrock Nova / OpenRouter / deterministic fallback, attaches real Trace and Patch puzzles, and saves the generated week to DynamoDB/memory.
+
+**Form Fields (`multipart/form-data`):**
+
+- `slides_file`: required `.pdf`, `.txt`, or `.md` upload (max 10 MB, max 40 PDF pages)
+- `exercise_file`: optional `.pdf`, `.txt`, or `.md` upload
+- `learner_id`: string (default `"student_a"`)
+- `week_label`: string (default `"Week 2"`)
+- `theme`: string (default `"Escape the Glitch Vault"`)
+- `demo_mode`: boolean (`"true"` forces deterministic fallback; default `"false"`)
+
+**Response `200 OK`:** `GeneratedChapterRecordSchema` containing `chapter_id`, `s3_key`, `ai_source`, `model_id`, `parsed_summary`, `storyline` (4 missions), `trace_puzzle`, and `patch_puzzle`.
+
+---
+
+### 20. `GET /chapters/generated/{learner_id}`
+
+Returns all custom 4-mission storyline chapters uploaded and generated for a learner (`total_chapters`, `chapters`).
 
 ---
 
@@ -824,12 +934,12 @@ Use this mapping when connecting the frontend screens and `PeerQuest Learning Da
 
 | Screen / Dashboard Area | Primary Endpoints | Fields to Render |
 | --- | --- | --- |
-| Screen 1 (`My Journey` / Weeks & Profile) | `GET /learner/{learner_id}/roadmap` | `course`, `learner`, `weeks` (`week_number`, `title`, `locked`, `coming_soon`), `completion_pct` |
-| Screen 2 (`Missions` / Locked & Unlocked) | `GET /learner/{learner_id}/roadmap` | `weeks[0].missions` (`mission_number`, `title`, `status`, `locked`, `flaw_focus`, `mission_brief`) |
-| Screen 3 Left (`Lecture Material` + Notes) | `GET /chapters`, `POST /notes/upload`, `GET /notes/{learner_id}`, `DELETE /notes/{learner_id}/{note_id}` | `lecture_material` (`topic`, `summary`, `key_rule`, `worked_example`, `common_trap`) and S3 notes |
-| Screen 3 Right (`Mission Exercise` + AI Peer Chat) | `POST /session/start`, `POST /session/chat`, `POST /session/pin`, `POST /session/verify`, `POST /session/pushback`, `POST /session/hint`, `GET /session/{session_id}` | `code_lines`, `conviction_pct`, `signals`, `peer_response`, `verifier_result`, `pushback_options` |
-| Screen 5 (`AI Peer Flaw` by Dreamer) | `POST /session/dream`, `GET /learner/{learner_id}/roadmap` | `dreamer_flaw_choice` (`next_chapter_id`, `chosen_flaw_focus`, `reason`, `based_on_mistakes`) and `blueprint` |
-| `Challenge Arena` | `GET /chapters`, `POST /session/verify` | Chapter `presets` and custom counterexample `trace` / `actual_text` / `expected_text` |
+| Screen 1 (`My Journey` / Weeks & PDF Upload) | `GET /learner/{learner_id}/roadmap`, `POST /chapters/generate`, `GET /chapters/generated/{learner_id}` | `course`, `storyline_title`, `monster_name`, `monster_distance`, `escaped_vault`, `weeks`, `generated_chapters`, `completion_pct` |
+| Screen 2 (`Missions` / 4-Door Chase Map) | `GET /learner/{learner_id}/roadmap` | `weeks[i].missions` (`mission_number`, `mission_type`, `story_beat`, `status`, `locked`, `trace_puzzle`, `patch_puzzle`) |
+| Mission 1 (`Pointer Trace Lock`) & Mission 2 (`Bridge Patch`) | `POST /mission/trace`, `POST /mission/patch` | `step_results`, `test_results`, `monster_distance`, `mistakes_logged`, `next_mission_id`, `story_feedback` |
+| Mission 3 (`Teach Alex` + AI Peer Chat) | `POST /session/start`, `POST /session/chat`, `POST /session/pin`, `POST /session/verify`, `POST /session/pushback`, `POST /session/hint`, `GET /session/{session_id}` | `code_lines`, `conviction_pct`, `signals`, `peer_response`, `verifier_result`, `pushback_options` |
+| Screen 5 (`Dreamer Boss` / AI Peer Flaw) | `POST /session/dream`, `GET /learner/{learner_id}/roadmap`, `POST /session/start` | `cross_mission_mistakes`, `dreamer_flaw_choice` (`next_chapter_id`, `chosen_flaw_focus`, `reason`, `based_on_mistakes`), `blueprint` |
+| `Notes` & `Challenge Arena` | `POST /notes/upload`, `GET /notes/{learner_id}`, `DELETE /notes/{learner_id}/{note_id}`, `GET /chapters`, `POST /session/verify` | S3 lecture notes, chapter `presets`, and custom counterexample `trace` / `actual_text` / `expected_text` |
 | `Progress` & `Achievements` / Reset | `GET /learner/{learner_id}/progress`, `POST /learner/{learner_id}/reset` | `current_mastery`, `mastery_delta`, `active_blind_spots`, `pushback_outcomes`, `recent_dreams`, one-click reset |
 
 ---
