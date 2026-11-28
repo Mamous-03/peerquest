@@ -1,0 +1,965 @@
+"""FastAPI backend for PeerQuest (team11) Escape Desk, Code Verifier, and Dreamer."""
+
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+import json
+import logging
+from pathlib import Path
+from typing import Any, Optional
+import uuid
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+
+from backend.bedrock_client import PeerQuestBedrockClient
+from backend.schemas import (
+    BlindSpotSchema,
+    ChaptersResponse,
+    DreamRequest,
+    DreamResponse,
+    HealthResponse,
+    HintRequest,
+    HintResponse,
+    HintStepSchema,
+    LearnerProfileSummarySchema,
+    PeerResponseSchema,
+    PinRequest,
+    PinResponse,
+    PresetCaseSchema,
+    PrunedLogSchema,
+    PublicChapterSchema,
+    PushbackOptionSchema,
+    PushbackRequest,
+    PushbackResponse,
+    SessionDetailResponse,
+    SessionStateSchema,
+    SignalItemSchema,
+    StartSessionRequest,
+    StartSessionResponse,
+    StepLogEntry,
+    VerifyRequest,
+    VerifyResponse,
+    WeaknessSignalsSchema,
+)
+from backend.verifier import can_peer_concede, verify_counterexample
+
+logging.basicConfig(level=logging.INFO, format="%(message)s")
+logger = logging.getLogger("peerquest.api")
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+CONTENT_PATH = REPO_ROOT / "content" / "chapters.json"
+
+
+@dataclass
+class SessionRecord:
+    """In-memory session container for Escape Desk state and audit logs."""
+
+    state: SessionStateSchema
+    chapter_id: str
+    learner_id: str
+    last_breaking_array: Optional[list[int]] = None
+    last_breaking_target: Optional[int] = None
+    step_logs: list[StepLogEntry] = field(default_factory=list)
+    seeded_logs: list[dict[str, Any]] = field(default_factory=list)
+
+
+def _load_quest_pack(path: Path) -> dict[str, Any]:
+    """Load and index chapters and learner profiles from content/chapters.json."""
+    with path.open("r", encoding="utf-8") as handle:
+        raw = json.load(handle)
+
+    chapters_by_id: dict[str, dict[str, Any]] = {}
+    alias_map: dict[str, str] = {}
+    for chapter in raw["chapters"]:
+        cid = chapter["chapter_id"]
+        chapters_by_id[cid] = chapter
+        alias_map[cid] = cid
+        alias_map[chapter["slug"]] = cid
+        for alias in chapter.get("aliases", []):
+            alias_map[alias] = cid
+
+    profiles_by_id: dict[str, dict[str, Any]] = {
+        profile["learner_id"]: profile for profile in raw["demo_profiles"]
+    }
+
+    return {
+        "schema_version": raw["schema_version"],
+        "course": raw["course"],
+        "chapters": raw["chapters"],
+        "chapters_by_id": chapters_by_id,
+        "alias_map": alias_map,
+        "profiles": raw["demo_profiles"],
+        "profiles_by_id": profiles_by_id,
+    }
+
+
+QUEST_PACK = _load_quest_pack(CONTENT_PATH)
+BEDROCK_CLIENT = PeerQuestBedrockClient()
+SESSIONS: dict[str, SessionRecord] = {}
+
+
+def _to_public_chapter(chapter: dict[str, Any]) -> PublicChapterSchema:
+    """Convert raw chapter JSON to client-safe schema (omits answer key bug_line)."""
+    return PublicChapterSchema(
+        chapter_id=chapter["chapter_id"],
+        slug=chapter["slug"],
+        aliases=list(chapter.get("aliases", [])),
+        chapter_number=chapter["chapter_number"],
+        title=chapter["title"],
+        room_name=chapter["room_name"],
+        unlock_condition=chapter["unlock_condition"],
+        difficulty=chapter["difficulty"],
+        algorithm=chapter["algorithm"],
+        requires_target=chapter["requires_target"],
+        goal=chapter["goal"],
+        alex_intro=chapter["alex_intro"],
+        mastery_skill_key=chapter["mastery_skill_key"],
+        code_lines=list(chapter["code_lines"]),
+        concept_tools=list(chapter["concept_tools"]),
+        quick_reasons=dict(chapter["quick_reasons"]),
+        presets=[PresetCaseSchema(**item) for item in chapter["presets"]],
+        total_hints=len(chapter["hint_ladder"]),
+    )
+
+
+def _to_profile_summary(profile: dict[str, Any]) -> LearnerProfileSummarySchema:
+    """Convert raw profile JSON to public learner profile summary."""
+    return LearnerProfileSummarySchema(
+        learner_id=profile["learner_id"],
+        display_name=profile["display_name"],
+        role_label=profile["role_label"],
+        description=profile["description"],
+        recommended_path=profile["recommended_path"],
+        initial_mastery=dict(profile["initial_mastery"]),
+    )
+
+
+def _resolve_chapter(chapter_key: str) -> dict[str, Any]:
+    """Resolve canonical chapter_id or slug/alias, or raise HTTP 404."""
+    canonical = QUEST_PACK["alias_map"].get(chapter_key.strip())
+    if canonical is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Unknown chapter '{chapter_key}'. Call GET /chapters for valid IDs.",
+        )
+    return QUEST_PACK["chapters_by_id"][canonical]
+
+
+def _resolve_profile(learner_id: str) -> dict[str, Any]:
+    """Resolve learner profile or raise HTTP 404."""
+    profile = QUEST_PACK["profiles_by_id"].get(learner_id.strip())
+    if profile is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Unknown learner_id '{learner_id}'. Valid profiles: student_a, student_b.",
+        )
+    return profile
+
+
+def _get_session_record(session_id: str) -> SessionRecord:
+    """Fetch an active session or raise HTTP 404."""
+    record = SESSIONS.get(session_id)
+    if record is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Session '{session_id}' was not found. Start one with POST /session/start.",
+        )
+    return record
+
+
+def _append_step_log(
+    record: SessionRecord,
+    event_type: str,
+    summary: str,
+    guardrail_enforced: bool,
+    details: Optional[dict[str, Any]] = None,
+) -> StepLogEntry:
+    """Record a validated StepLogEntry and emit structured JSON telemetry."""
+    entry = StepLogEntry(
+        log_id=f"log-{len(record.step_logs) + 1:03d}",
+        timestamp_utc=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        session_id=record.state.session_id,
+        chapter_id=record.chapter_id,
+        step_stage=record.state.step_stage,
+        event_type=event_type,
+        summary=summary[:295],
+        guardrail_enforced=guardrail_enforced,
+        details=details or {},
+    )
+    record.step_logs.append(entry)
+    logger.info(entry.model_dump_json())
+    return entry
+
+
+def _initial_signals() -> WeaknessSignalsSchema:
+    """Create initial neutral telemetry tiles for a new session."""
+    return WeaknessSignalsSchema(
+        step_detection=SignalItemSchema(
+            status="Pending", tone="neutral", note="Pin a code line"
+        ),
+        root_diagnosis=SignalItemSchema(
+            status="Pending", tone="neutral", note="Tag a Concept Tool"
+        ),
+        verifier_proof=SignalItemSchema(
+            status="Pending", tone="neutral", note="Break peer code"
+        ),
+        pushback_defense=SignalItemSchema(
+            status="Pending", tone="neutral", note="Resist peer defense"
+        ),
+    )
+
+
+app = FastAPI(
+    title="PeerQuest API (team11)",
+    description="Deterministic Code Verifier, AI Peer Pushback, and Sleep-Time Dreamer API.",
+    version="0.1.0",
+    docs_url="/docs",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/health", response_model=HealthResponse, tags=["System"])
+def health_check() -> HealthResponse:
+    """Return service status, region, verified Nova models, and team11 storage names."""
+    return HealthResponse(
+        status="ok",
+        service="peerquest-backend",
+        region=BEDROCK_CLIENT.region,
+        primary_model=BEDROCK_CLIENT.primary_model_id,
+        fast_model=BEDROCK_CLIENT.fast_model_id,
+        dynamodb_table=BEDROCK_CLIENT.dynamodb_table,
+        s3_bucket=BEDROCK_CLIENT.s3_bucket,
+        bedrock_configured=BEDROCK_CLIENT.configured,
+        chapters_loaded=len(QUEST_PACK["chapters"]),
+        active_sessions=len(SESSIONS),
+    )
+
+
+@app.get("/chapters", response_model=ChaptersResponse, tags=["Content"])
+def list_chapters() -> ChaptersResponse:
+    """Return available escape-room chapters and the two demo learner profiles."""
+    return ChaptersResponse(
+        schema_version=QUEST_PACK["schema_version"],
+        course=QUEST_PACK["course"],
+        chapters=[_to_public_chapter(ch) for ch in QUEST_PACK["chapters"]],
+        demo_profiles=[_to_profile_summary(pr) for pr in QUEST_PACK["profiles"]],
+    )
+
+
+@app.post("/session/start", response_model=StartSessionResponse, tags=["Session"])
+def start_session(req: StartSessionRequest) -> StartSessionResponse:
+    """Start a Chapter 1 or Chapter 2 Escape Desk session for a learner profile."""
+    profile = _resolve_profile(req.learner_id)
+    chapter = _resolve_chapter(req.chapter_id)
+    session_id = f"sess-{uuid.uuid4().hex[:10]}"
+
+    state = SessionStateSchema(
+        session_id=session_id,
+        learner_id=profile["learner_id"],
+        chapter_id=chapter["chapter_id"],
+        chapter_slug=chapter["slug"],
+        step_stage=2,
+        conviction_pct=90,
+        pinned_line=None,
+        pin_verified=False,
+        false_positives=0,
+        counterexample_broken=False,
+        pushback_active=False,
+        pushback_action=None,
+        code_fixed=False,
+        room_unlocked=False,
+        flaw_resolved=False,
+        hints_revealed=0,
+        blind_spots=[],
+        mastery=dict(profile["initial_mastery"]),
+        signals=_initial_signals(),
+        code_lines=list(chapter["code_lines"]),
+    )
+
+    record = SessionRecord(
+        state=state,
+        chapter_id=chapter["chapter_id"],
+        learner_id=profile["learner_id"],
+        seeded_logs=list(profile.get("seeded_noisy_logs", [])),
+    )
+    SESSIONS[session_id] = record
+
+    step_log = _append_step_log(
+        record,
+        event_type="SESSION_START",
+        summary=f"Started {chapter['title']} for {profile['display_name']}.",
+        guardrail_enforced=False,
+        details={"chapter_slug": chapter["slug"], "learner_id": profile["learner_id"]},
+    )
+
+    return StartSessionResponse(
+        session=state,
+        chapter=_to_public_chapter(chapter),
+        learner=_to_profile_summary(profile),
+        alex_message=chapter["alex_intro"],
+        step_log=step_log,
+    )
+
+
+@app.get("/session/{session_id}", response_model=SessionDetailResponse, tags=["Session"])
+def get_session(session_id: str) -> SessionDetailResponse:
+    """Return full session state and structured step logs for a session."""
+    record = _get_session_record(session_id)
+    chapter = QUEST_PACK["chapters_by_id"][record.chapter_id]
+    profile = QUEST_PACK["profiles_by_id"][record.learner_id]
+    return SessionDetailResponse(
+        session=record.state,
+        chapter=_to_public_chapter(chapter),
+        learner=_to_profile_summary(profile),
+        step_logs=list(record.step_logs),
+    )
+
+
+@app.post("/session/pin", response_model=PinResponse, tags=["Gameplay"])
+def submit_pin(req: PinRequest) -> PinResponse:
+    """Drop a Red Pin on a code line with a Concept Tool tag and reason."""
+    record = _get_session_record(req.session_id)
+    state = record.state
+    chapter = QUEST_PACK["chapters_by_id"][record.chapter_id]
+
+    if state.code_fixed:
+        raise HTTPException(
+            status_code=409,
+            detail="Chapter flaw is already resolved and fixed.",
+        )
+
+    total_lines = len(chapter["code_lines"])
+    if req.line_number > total_lines:
+        raise HTTPException(
+            status_code=422,
+            detail=f"line_number must be between 1 and {total_lines}.",
+        )
+
+    reason_clean = req.reason.strip()
+    if not reason_clean:
+        raise HTTPException(
+            status_code=422,
+            detail="reason must contain a non-empty explanation.",
+        )
+
+    state.pinned_line = req.line_number
+    pin_correct = req.line_number == chapter["bug_line"]
+
+    if not pin_correct:
+        state.false_positives += 1
+        state.conviction_pct = 90
+        diagnosis_quality = "wrong_line"
+        concept_tool_matched = False
+        state.signals.step_detection = SignalItemSchema(
+            status=f"False Positive ({state.false_positives})",
+            tone="danger",
+            note=f"Pinned valid line {req.line_number}",
+        )
+        peer_response, ai_source, model_id = BEDROCK_CLIENT.generate_pin_reaction(
+            chapter_title=chapter["title"],
+            line_number=req.line_number,
+            pin_correct=False,
+            diagnosis_quality=diagnosis_quality,
+            concept_tool=req.concept_tool,
+            reason=reason_clean,
+            conviction_pct=90,
+            demo_mode=req.demo_mode,
+        )
+        # Guardrail: Alex cannot concede on an unverified wrong line.
+        peer_response = peer_response.model_copy(
+            update={"conceded": False, "conviction_pct": 90, "stance": "confident"}
+        )
+        step_log = _append_step_log(
+            record,
+            event_type="FALSE_POSITIVE_PIN",
+            summary=f"Pinned valid line {req.line_number} with tag '{req.concept_tool}'.",
+            guardrail_enforced=True,
+            details={"line_number": req.line_number, "false_positives": state.false_positives},
+        )
+    else:
+        state.pin_verified = True
+        state.step_stage = max(state.step_stage, 3)
+        state.conviction_pct = 80
+
+        concept_tool_matched = (
+            req.concept_tool.strip().lower() == chapter["bug_concept_tool"].strip().lower()
+        )
+        lowered_reason = reason_clean.lower()
+        keyword_hit = any(
+            kw.lower() in lowered_reason for kw in chapter.get("diagnosis_keywords", [])
+        )
+        diagnosis_quality = (
+            "sharp"
+            if concept_tool_matched and len(reason_clean) >= 30 and keyword_hit
+            else "vague"
+        )
+
+        state.signals.step_detection = SignalItemSchema(
+            status="Accurate",
+            tone="success",
+            note=f"Pinned line {req.line_number}",
+        )
+        state.signals.root_diagnosis = SignalItemSchema(
+            status="Sharp" if diagnosis_quality == "sharp" else "Vague",
+            tone="success" if diagnosis_quality == "sharp" else "warn",
+            note=(
+                req.concept_tool
+                if diagnosis_quality == "sharp"
+                else f"Needs sharper boundary proof ({req.concept_tool})"
+            ),
+        )
+        peer_response, ai_source, model_id = BEDROCK_CLIENT.generate_pin_reaction(
+            chapter_title=chapter["title"],
+            line_number=req.line_number,
+            pin_correct=True,
+            diagnosis_quality=diagnosis_quality,
+            concept_tool=req.concept_tool,
+            reason=reason_clean,
+            conviction_pct=80,
+            demo_mode=req.demo_mode,
+        )
+        # Guardrail: Alex demands a deterministic counterexample before lowering conviction further.
+        peer_response = peer_response.model_copy(
+            update={"conceded": False, "conviction_pct": 80, "stance": "skeptical"}
+        )
+        step_log = _append_step_log(
+            record,
+            event_type="PIN_ACCEPTED",
+            summary=(
+                f"Flagged line {req.line_number} ({diagnosis_quality} diagnosis). "
+                "Verifier counterexample required."
+            ),
+            guardrail_enforced=True,
+            details={
+                "line_number": req.line_number,
+                "diagnosis_quality": diagnosis_quality,
+                "concept_tool_matched": concept_tool_matched,
+            },
+        )
+
+    return PinResponse(
+        session=state,
+        pin_correct=pin_correct,
+        diagnosis_quality=diagnosis_quality,
+        concept_tool_matched=concept_tool_matched,
+        peer_response=peer_response,
+        ai_source=ai_source,  # type: ignore[arg-type]
+        model_id=model_id,
+        step_log=step_log,
+    )
+
+
+@app.post("/session/verify", response_model=VerifyResponse, tags=["Gameplay"])
+def run_verifier(req: VerifyRequest) -> VerifyResponse:
+    """Execute a student counterexample in the deterministic Python Code Verifier."""
+    record = _get_session_record(req.session_id)
+    state = record.state
+    chapter = QUEST_PACK["chapters_by_id"][record.chapter_id]
+
+    if not state.pin_verified:
+        raise HTTPException(
+            status_code=409,
+            detail="Pin the flawed line with POST /session/pin before running the Code Verifier.",
+        )
+
+    verifier_result = verify_counterexample(
+        algorithm=chapter["algorithm"],
+        arr=req.array,
+        target=req.target,
+        run_fixed_version=state.code_fixed,
+    )
+    concede_allowed = can_peer_concede(verifier_result)
+    excuse_quote = chapter["pushback_defense"]["excuse_quote"]
+
+    if not verifier_result.valid_input:
+        peer_response, ai_source, model_id = BEDROCK_CLIENT.generate_verifier_reaction(
+            chapter_title=chapter["title"],
+            bug_line=chapter["bug_line"],
+            verifier_result=verifier_result,
+            excuse_quote=excuse_quote,
+            conviction_pct=state.conviction_pct,
+            demo_mode=req.demo_mode,
+        )
+        step_log = _append_step_log(
+            record,
+            event_type="VERIFIER_INPUT_ERROR",
+            summary=verifier_result.error or "Invalid verifier input.",
+            guardrail_enforced=True,
+            details={"array": req.array, "target": req.target},
+        )
+        return VerifyResponse(
+            session=state,
+            verifier_result=verifier_result,
+            guardrail_blocked_concession=True,
+            pushback_triggered=False,
+            pushback_excuse=None,
+            pushback_options=[],
+            peer_response=peer_response,
+            ai_source=ai_source,  # type: ignore[arg-type]
+            model_id=model_id,
+            step_log=step_log,
+        )
+
+    if state.code_fixed:
+        peer_response = PeerResponseSchema(
+            message=(
+                f"Re-ran your test on the fixed v2 code: output {verifier_result.actual_text} "
+                f"matches expected {verifier_result.expected_text}."
+            ),
+            stance="convinced",
+            conviction_pct=0,
+            conceded=True,
+            guardrail_note="Fixed v2 re-verification passed.",
+            follow_up_prompt="Run POST /session/dream to synthesize your next chapter.",
+        )
+        step_log = _append_step_log(
+            record,
+            event_type="VERIFIER_RECHECK_V2",
+            summary=f"Fixed v2 passed on array={req.array} -> {verifier_result.actual_text}.",
+            guardrail_enforced=True,
+            details={"actual": verifier_result.actual_text},
+        )
+        return VerifyResponse(
+            session=state,
+            verifier_result=verifier_result,
+            guardrail_blocked_concession=False,
+            pushback_triggered=False,
+            pushback_excuse=None,
+            pushback_options=[],
+            peer_response=peer_response,
+            ai_source="demo_fallback",
+            model_id="deterministic-recheck",
+            step_log=step_log,
+        )
+
+    if not concede_allowed:
+        state.conviction_pct = max(state.conviction_pct, 80)
+        state.signals.verifier_proof = SignalItemSchema(
+            status="Not Broken",
+            tone="warn",
+            note=f"Passed buggy code ({verifier_result.actual_text})",
+        )
+        peer_response, ai_source, model_id = BEDROCK_CLIENT.generate_verifier_reaction(
+            chapter_title=chapter["title"],
+            bug_line=chapter["bug_line"],
+            verifier_result=verifier_result,
+            excuse_quote=excuse_quote,
+            conviction_pct=state.conviction_pct,
+            demo_mode=req.demo_mode,
+        )
+        # Code Guardrail: Alex CANNOT concede when the test passes buggy code.
+        peer_response = peer_response.model_copy(
+            update={
+                "conceded": False,
+                "conviction_pct": state.conviction_pct,
+                "stance": "confident",
+            }
+        )
+        step_log = _append_step_log(
+            record,
+            event_type="VERIFIER_PASS_GUARDRAIL_BLOCKED",
+            summary=(
+                f"Input {req.array} passed buggy code ({verifier_result.actual_text}). "
+                "Code Guardrail blocked peer concession."
+            ),
+            guardrail_enforced=True,
+            details={
+                "array": req.array,
+                "target": req.target,
+                "actual": verifier_result.actual_text,
+                "expected": verifier_result.expected_text,
+            },
+        )
+        return VerifyResponse(
+            session=state,
+            verifier_result=verifier_result,
+            guardrail_blocked_concession=True,
+            pushback_triggered=False,
+            pushback_excuse=None,
+            pushback_options=[],
+            peer_response=peer_response,
+            ai_source=ai_source,  # type: ignore[arg-type]
+            model_id=model_id,
+            step_log=step_log,
+        )
+
+    # Counterexample confirmed the bug -> drop conviction and trigger 1 adversarial pushback excuse.
+    state.counterexample_broken = True
+    state.pushback_active = True
+    state.step_stage = max(state.step_stage, 4)
+    state.conviction_pct = 45
+    record.last_breaking_array = list(req.array)
+    record.last_breaking_target = req.target
+    state.signals.verifier_proof = SignalItemSchema(
+        status="Bug Proven",
+        tone="success",
+        note=f"Got {verifier_result.actual_text}, expected {verifier_result.expected_text}",
+    )
+
+    pushback_options = [
+        PushbackOptionSchema(**option)
+        for option in chapter["pushback_defense"]["options"]
+    ]
+    peer_response, ai_source, model_id = BEDROCK_CLIENT.generate_verifier_reaction(
+        chapter_title=chapter["title"],
+        bug_line=chapter["bug_line"],
+        verifier_result=verifier_result,
+        excuse_quote=excuse_quote,
+        conviction_pct=45,
+        demo_mode=req.demo_mode,
+    )
+    peer_response = peer_response.model_copy(
+        update={"conceded": False, "conviction_pct": 45, "stance": "defensive"}
+    )
+    step_log = _append_step_log(
+        record,
+        event_type="VERIFIER_BUG_CONFIRMED",
+        summary=(
+            f"Counterexample {req.array} broke buggy code "
+            f"({verifier_result.actual_text} vs {verifier_result.expected_text}). Pushback triggered."
+        ),
+        guardrail_enforced=True,
+        details={
+            "array": req.array,
+            "target": req.target,
+            "actual": verifier_result.actual_text,
+            "expected": verifier_result.expected_text,
+        },
+    )
+    return VerifyResponse(
+        session=state,
+        verifier_result=verifier_result,
+        guardrail_blocked_concession=False,
+        pushback_triggered=True,
+        pushback_excuse=excuse_quote,
+        pushback_options=pushback_options,
+        peer_response=peer_response,
+        ai_source=ai_source,  # type: ignore[arg-type]
+        model_id=model_id,
+        step_log=step_log,
+    )
+
+
+@app.post("/session/pushback", response_model=PushbackResponse, tags=["Gameplay"])
+def resolve_pushback(req: PushbackRequest) -> PushbackResponse:
+    """Resolve Step 4 AI peer pushback via Path A (hold_firm) or Path B (fold_to_peer)."""
+    record = _get_session_record(req.session_id)
+    state = record.state
+    chapter = QUEST_PACK["chapters_by_id"][record.chapter_id]
+
+    if not state.counterexample_broken:
+        raise HTTPException(
+            status_code=409,
+            detail="Confirm a failing counterexample with POST /session/verify before answering pushback.",
+        )
+
+    state.pushback_action = req.action
+    state.step_stage = 5
+    blind_spot_logged: Optional[str] = None
+    recheck_result = None
+
+    if req.action == "hold_firm":
+        state.conviction_pct = 0
+        state.code_fixed = True
+        state.room_unlocked = True
+        state.flaw_resolved = True
+        state.pushback_active = False
+        state.code_lines[chapter["bug_line"] - 1] = chapter["fixed_line_text"]
+        state.blind_spots = [
+            spot
+            for spot in state.blind_spots
+            if spot not in ("sycophancy", "weak_termination_proof")
+        ]
+        state.signals.pushback_defense = SignalItemSchema(
+            status="Held Firm",
+            tone="success",
+            note="Proved invariant and termination",
+        )
+
+        skill_key = chapter["mastery_skill_key"]
+        state.mastery[skill_key] = min(98, state.mastery.get(skill_key, 50) + 28)
+        state.mastery["Loop Termination Proofs"] = min(
+            98, state.mastery.get("Loop Termination Proofs", 40) + 24
+        )
+        state.mastery["Pushback Resistance"] = min(
+            98, state.mastery.get("Pushback Resistance", 45) + 32
+        )
+
+        if record.last_breaking_array is not None:
+            recheck_result = verify_counterexample(
+                algorithm=chapter["algorithm"],
+                arr=record.last_breaking_array,
+                target=record.last_breaking_target,
+                run_fixed_version=True,
+            )
+
+        peer_response, ai_source, model_id = BEDROCK_CLIENT.generate_pushback_reaction(
+            chapter_title=chapter["title"],
+            bug_line=chapter["bug_line"],
+            action=req.action,
+            student_response=req.student_response,
+            conviction_pct=0,
+            demo_mode=req.demo_mode,
+        )
+        peer_response = peer_response.model_copy(
+            update={"conceded": True, "conviction_pct": 0, "stance": "convinced"}
+        )
+        step_log = _append_step_log(
+            record,
+            event_type="PATH_A_HOLD_FIRM",
+            summary="Student held firm with proof. Conviction 0%, room unlocked, flaw fixed to v2.",
+            guardrail_enforced=True,
+            details={"room_unlocked": True, "flaw_resolved": True},
+        )
+    elif req.action == "fold_to_peer":
+        state.conviction_pct = 75
+        state.code_fixed = False
+        state.room_unlocked = False
+        state.flaw_resolved = False
+        blind_spot_logged = "sycophancy"
+        if "sycophancy" not in state.blind_spots:
+            state.blind_spots.append("sycophancy")
+        state.signals.pushback_defense = SignalItemSchema(
+            status="Folded (Trap)",
+            tone="danger",
+            note="Sycophancy blind spot logged",
+        )
+        state.mastery["Pushback Resistance"] = max(
+            10, state.mastery.get("Pushback Resistance", 35) - 14
+        )
+
+        peer_response, ai_source, model_id = BEDROCK_CLIENT.generate_pushback_reaction(
+            chapter_title=chapter["title"],
+            bug_line=chapter["bug_line"],
+            action=req.action,
+            student_response=req.student_response,
+            conviction_pct=75,
+            demo_mode=req.demo_mode,
+        )
+        peer_response = peer_response.model_copy(
+            update={"conceded": False, "conviction_pct": 75, "stance": "reinforced_bug"}
+        )
+        step_log = _append_step_log(
+            record,
+            event_type="PATH_B_SYCOPHANCY_LOGGED",
+            summary="Student folded to Alex's false excuse. Logged 'sycophancy' blind spot.",
+            guardrail_enforced=True,
+            details={"blind_spot": "sycophancy", "room_unlocked": False},
+        )
+    else:
+        state.conviction_pct = 55
+        state.code_fixed = False
+        state.room_unlocked = False
+        state.flaw_resolved = False
+        blind_spot_logged = "weak_termination_proof"
+        if "weak_termination_proof" not in state.blind_spots:
+            state.blind_spots.append("weak_termination_proof")
+        state.signals.pushback_defense = SignalItemSchema(
+            status="Shaky Guess",
+            tone="warn",
+            note="Missing termination/invariant reason",
+        )
+
+        peer_response, ai_source, model_id = BEDROCK_CLIENT.generate_pushback_reaction(
+            chapter_title=chapter["title"],
+            bug_line=chapter["bug_line"],
+            action=req.action,
+            student_response=req.student_response,
+            conviction_pct=55,
+            demo_mode=req.demo_mode,
+        )
+        peer_response = peer_response.model_copy(
+            update={"conceded": False, "conviction_pct": 55, "stance": "defensive"}
+        )
+        step_log = _append_step_log(
+            record,
+            event_type="PATH_B_SURFACE_GUESS",
+            summary="Student asserted fix without explaining termination proof.",
+            guardrail_enforced=True,
+            details={"blind_spot": "weak_termination_proof", "room_unlocked": False},
+        )
+
+    return PushbackResponse(
+        session=state,
+        action=req.action,
+        room_unlocked=state.room_unlocked,
+        flaw_resolved=state.flaw_resolved,
+        blind_spot_logged=blind_spot_logged,
+        recheck_result=recheck_result,
+        peer_response=peer_response,
+        ai_source=ai_source,  # type: ignore[arg-type]
+        model_id=model_id,
+        step_log=step_log,
+    )
+
+
+@app.post("/session/hint", response_model=HintResponse, tags=["Gameplay"])
+def reveal_next_hint(req: HintRequest) -> HintResponse:
+    """Return the next step of the 3-step Hint Ladder (narrow lines -> failing test -> concept card)."""
+    record = _get_session_record(req.session_id)
+    state = record.state
+    chapter = QUEST_PACK["chapters_by_id"][record.chapter_id]
+
+    hints = [HintStepSchema(**item) for item in chapter["hint_ladder"]]
+    if state.hints_revealed < len(hints):
+        state.hints_revealed += 1
+
+    current_hint = hints[state.hints_revealed - 1]
+    revealed_hints = hints[: state.hints_revealed]
+    hints_remaining = len(hints) - state.hints_revealed
+
+    step_log = _append_step_log(
+        record,
+        event_type="HINT_REVEALED",
+        summary=f"Revealed Hint {current_hint.step}/3 ({current_hint.kind}): {current_hint.title}.",
+        guardrail_enforced=False,
+        details={"hint_step": current_hint.step, "hint_kind": current_hint.kind},
+    )
+
+    return HintResponse(
+        session=state,
+        hint=current_hint,
+        revealed_hints=revealed_hints,
+        hints_remaining=hints_remaining,
+        step_log=step_log,
+    )
+
+
+@app.post("/session/dream", response_model=DreamResponse, tags=["Dreamer"])
+def run_dream_consolidation(req: DreamRequest) -> DreamResponse:
+    """Run 4-stage offline Dreamer consolidation and dynamically unlock Chapter 2."""
+    record = _get_session_record(req.session_id)
+    state = record.state
+    current_chapter = QUEST_PACK["chapters_by_id"][record.chapter_id]
+    profile = QUEST_PACK["profiles_by_id"][record.learner_id]
+
+    pruned_logs = [
+        PrunedLogSchema(
+            log_id=item["log_id"],
+            original_text=item["text"],
+            reason_pruned=item.get("reason_stale") or "Stale trace pruned during Dreamer Stage 3.",
+        )
+        for item in record.seeded_logs
+        if item.get("is_stale")
+    ]
+
+    retained_events = [
+        item["text"] for item in record.seeded_logs if not item.get("is_stale")
+    ] + [f"[{entry.event_type}] {entry.summary}" for entry in record.step_logs]
+
+    raw_log_count = len(record.seeded_logs) + len(record.step_logs)
+    pruned_log_count = len(pruned_logs)
+    retained_log_count = len(retained_events)
+
+    if state.pushback_action == "hold_firm" and state.flaw_resolved:
+        outcome_branch = "path_a_mastery"
+        unlocked_chapter_id = "chapter_2a_insertion_sort"
+        recommended_focus = (
+            "Transfer boundary discipline to index-0 shifting in Insertion Sort Gate."
+        )
+        active_blind_spots = [
+            BlindSpotSchema(
+                code="resolved_boundary_mastery",
+                label="Boundary & Pushback Mastery Verified",
+                severity="resolved",
+                evidence=(
+                    f"Proved flaw in {current_chapter['room_name']} and held firm during "
+                    "adversarial pushback."
+                ),
+            )
+        ]
+    elif state.pushback_action == "fold_to_peer" or "sycophancy" in state.blind_spots:
+        outcome_branch = "path_b_sycophancy"
+        unlocked_chapter_id = "chapter_2b_pushback_drill"
+        recommended_focus = (
+            "Defend loop invariants against confident peer excuses without folding."
+        )
+        active_blind_spots = [
+            BlindSpotSchema(
+                code="sycophancy",
+                label="Sycophancy Under Peer Pushback",
+                severity="high",
+                evidence=(
+                    "Student proved the bug with a deterministic counterexample yet folded "
+                    "to Alex's flawed excuse."
+                ),
+            )
+        ]
+    else:
+        outcome_branch = "path_b_reinforcement"
+        unlocked_chapter_id = "chapter_2b_pushback_drill"
+        recommended_focus = (
+            "Practice connecting counterexamples to explicit loop invariant proofs."
+        )
+        active_blind_spots = [
+            BlindSpotSchema(
+                code="weak_termination_proof",
+                label="Incomplete Termination / Invariant Defense",
+                severity="medium",
+                evidence=(
+                    "Session ended before holding firm with a complete invariant or "
+                    "termination explanation."
+                ),
+            )
+        ]
+
+    unlocked_chapter_raw = QUEST_PACK["chapters_by_id"][unlocked_chapter_id]
+    blueprint, ai_source, model_id = BEDROCK_CLIENT.generate_dream_blueprint(
+        learner_name=profile["display_name"],
+        current_chapter_title=current_chapter["title"],
+        outcome_branch=outcome_branch,
+        unlocked_chapter_id=unlocked_chapter_raw["chapter_id"],
+        unlocked_chapter_slug=unlocked_chapter_raw["slug"],
+        next_chapter_title=unlocked_chapter_raw["title"],
+        pruned_logs=pruned_logs,
+        retained_events=retained_events,
+        active_blind_spots=active_blind_spots,
+        recommended_focus=recommended_focus,
+        demo_mode=req.demo_mode,
+    )
+
+    # Guardrail: Enforce deterministic routing and pruned log integrity on Dreamer output.
+    blueprint = blueprint.model_copy(
+        update={
+            "outcome_branch": outcome_branch,
+            "unlocked_chapter_id": unlocked_chapter_raw["chapter_id"],
+            "unlocked_chapter_slug": unlocked_chapter_raw["slug"],
+            "next_chapter_title": unlocked_chapter_raw["title"],
+            "pruned_logs": pruned_logs,
+            "active_blind_spots": active_blind_spots,
+        }
+    )
+
+    step_log = _append_step_log(
+        record,
+        event_type="DREAM_CONSOLIDATED",
+        summary=(
+            f"Dreamer ({outcome_branch}) pruned {pruned_log_count} stale logs and "
+            f"unlocked {unlocked_chapter_raw['title']}."
+        ),
+        guardrail_enforced=True,
+        details={
+            "outcome_branch": outcome_branch,
+            "unlocked_chapter_id": unlocked_chapter_raw["chapter_id"],
+            "pruned_log_count": pruned_log_count,
+        },
+    )
+
+    return DreamResponse(
+        session=state,
+        raw_log_count=raw_log_count,
+        pruned_log_count=pruned_log_count,
+        retained_log_count=retained_log_count,
+        blueprint=blueprint,
+        unlocked_chapter=_to_public_chapter(unlocked_chapter_raw),
+        ai_source=ai_source,  # type: ignore[arg-type]
+        model_id=model_id,
+        step_log=step_log,
+    )
