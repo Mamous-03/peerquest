@@ -1,6 +1,6 @@
 {
   "schema_version": "peerquest.chapters.v1",
-  "course": "TUM · IN0007 Intro to Algorithms",
+  "course": "TUM CIT · Grundlagen: Algorithmen und Datenstrukturen (IN0007)",
   "demo_profiles": [
     {
       "learner_id": "student_a",
@@ -88,6 +88,8 @@
       "chapter_number": 1,
       "title": "Chapter 1: Binary Search Vault",
       "room_name": "Binary Search Vault",
+      "mission_brief": "Help Alex find why a number can go missing in a sorted list. Pin the line, show a test that fails, and explain why your fix stops.",
+      "practical_example": "A library app searches sorted book IDs. It must still check the ID when just one book is left in the search range.",
       "unlock_condition": "Always unlocked (Entry Chapter)",
       "difficulty": "Core",
       "algorithm": "binary_search",
@@ -130,7 +132,22 @@
         "boundary",
         "terminate",
         "1-element",
-        "one-element"
+        "one-element",
+        "one item",
+        "1 item",
+        "one number",
+        "one value",
+        "same index",
+        "same position",
+        "bounds meet",
+        "pointers meet",
+        "off by one",
+        "off-by-one",
+        "left==right",
+        "left<right",
+        "left<=right",
+        "left and right meet",
+        "loop ends too early"
       ],
       "quick_reasons": {
         "strong": "Line 3 uses strict left < right, so when left == right on a 1-element remaining interval, the loop exits and skips checking that element.",
@@ -140,20 +157,20 @@
         {
           "step": 1,
           "kind": "narrow_lines",
-          "title": "Narrow the Suspicious Lines",
-          "text": "Inspect the loop setup and termination condition on lines 2–4."
+          "title": "Check the loop",
+          "text": "Read lines 2–4. When does the loop stop?"
         },
         {
           "step": 2,
           "kind": "failing_test_hint",
-          "title": "Edge-Case Counterexample Hint",
-          "text": "Try a 1-element sorted array like arr=[5] with target=5, or search for the last item arr=[1, 3, 5, 7] with target=7."
+          "title": "Try one item",
+          "text": "Search for 5 in [5]. Does the loop check that item?"
         },
         {
           "step": 3,
           "kind": "concept_card",
-          "title": "Concept Card: Closed Interval [left, right]",
-          "text": "When left and right represent an inclusive range [left, right], left == right still holds one unchecked element. Use while left <= right: so that single-element state runs; each non-matching branch moves left = mid + 1 or right = mid - 1, guaranteeing termination."
+          "title": "Check the last item",
+          "text": "When left equals right, there is one item left to check. Use `left <= right`. After a miss, move one end past the middle so the loop can stop."
         }
       ],
       "presets": [
@@ -174,6 +191,24 @@
           "array": [1, 3, 5, 7],
           "target": 7,
           "expected_to_break": true
+        },
+        {
+          "label": "Negative target at the last index (Breaks)",
+          "array": [-8, -5, -2],
+          "target": -2,
+          "expected_to_break": true
+        },
+        {
+          "label": "Missing target between duplicate values (Passes)",
+          "array": [-5, -5, 0, 0],
+          "target": -2,
+          "expected_to_break": false
+        },
+        {
+          "label": "Any matching duplicate index (Passes)",
+          "array": [-4, -4, -4, 0],
+          "target": -4,
+          "expected_to_break": false
         }
       ],
       "pushback_defense": {
@@ -211,6 +246,8 @@
       "chapter_number": 2,
       "title": "Chapter 2A: Insertion Sort Gate",
       "room_name": "Insertion Sort Gate",
+      "mission_brief": "Help Alex put every number in order. Pin the line that fails, then explain how a smaller number can move to the front.",
+      "practical_example": "A game keeps a list of scores from low to high. If a new score is lower than every score in the list, it belongs at the front.",
       "unlock_condition": "Unlocked by Dreamer after Path A (hold_firm) mastery",
       "difficulty": "Mastery Transfer",
       "algorithm": "insertion_sort",
@@ -248,7 +285,21 @@
         "zero",
         "0",
         "bound",
-        "shift"
+        "shift",
+        "j>0",
+        "j>=0",
+        "j == 0",
+        "j==0",
+        "position 0",
+        "index zero",
+        "zero index",
+        "first item",
+        "first element",
+        "move to the front",
+        "stops too early",
+        "off by one",
+        "off-by-one",
+        "never compares"
       ],
       "quick_reasons": {
         "strong": "Line 4 stops at j > 0, so arr[0] is never compared or shifted when a smaller element needs to move into index 0.",
@@ -258,20 +309,20 @@
         {
           "step": 1,
           "kind": "narrow_lines",
-          "title": "Narrow the Suspicious Lines",
-          "text": "Inspect the inner while loop boundary check on lines 3–5."
+          "title": "Check the inner loop",
+          "text": "Read lines 3–5. What happens when j reaches 0?"
         },
         {
           "step": 2,
           "kind": "failing_test_hint",
-          "title": "Edge-Case Counterexample Hint",
-          "text": "Try an array where a smaller number must move to index 0, such as arr=[3, 1, 2] or arr=[5, 4, 2, 1]."
+          "title": "Try two numbers",
+          "text": "Try [3, 1]. Can 1 move to the front?"
         },
         {
           "step": 3,
           "kind": "concept_card",
-          "title": "Concept Card: Index-0 Boundary & Short-Circuiting",
-          "text": "Because Python lists are 0-indexed, j == 0 is a valid element to compare and shift. Using while j >= 0 and arr[j] > key: stops cleanly when j reaches -1 because Python evaluates j >= 0 first, then writes arr[j + 1] = arr[0] = key."
+          "title": "Include index 0",
+          "text": "Index 0 is the first item. Check `j >= 0` before reading `arr[j]`. If j drops to -1, the loop stops and `arr[j + 1]` is the first spot."
         }
       ],
       "presets": [
@@ -292,6 +343,24 @@
           "array": [5, 4, 2, 1],
           "target": null,
           "expected_to_break": true
+        },
+        {
+          "label": "Single negative value (Passes)",
+          "array": [-4],
+          "target": null,
+          "expected_to_break": false
+        },
+        {
+          "label": "Repeated minimum moves to the front (Breaks)",
+          "array": [0, -3, -3],
+          "target": null,
+          "expected_to_break": true
+        },
+        {
+          "label": "Unsorted tail with minimum already first (Passes)",
+          "array": [-5, 2, -1, -1],
+          "target": null,
+          "expected_to_break": false
         }
       ],
       "pushback_defense": {
@@ -329,6 +398,8 @@
       "chapter_number": 2,
       "title": "Chapter 2B: Targeted Pushback Drill",
       "room_name": "Targeted Pushback Drill",
+      "mission_brief": "Show Alex how to find the first copy of a number that appears more than once. Use a failing test and explain how your fix keeps a match while looking for an earlier one.",
+      "practical_example": "A log shows events in time order. Several events can have the same timestamp. Find the first event at that time so the viewer can display the whole group.",
       "unlock_condition": "Spawned by Dreamer when Path B (fold_to_peer) sycophancy is detected",
       "difficulty": "Remedial Defense",
       "algorithm": "binary_search_first_occurrence",
@@ -370,7 +441,21 @@
         "invariant",
         "mid - 1",
         "right",
-        "lowest"
+        "lowest",
+        "repeated",
+        "same value",
+        "same number",
+        "multiple matches",
+        "leftmost",
+        "lower index",
+        "smaller index",
+        "returns too soon",
+        "returns too early",
+        "stops at the first match",
+        "keep looking",
+        "save the match",
+        "remember the match",
+        "mid-1"
       ],
       "quick_reasons": {
         "strong": "Line 7 returns mid immediately on the first hit, missing earlier duplicates to the left instead of recording ans = mid and tightening right = mid - 1.",
@@ -380,20 +465,20 @@
         {
           "step": 1,
           "kind": "narrow_lines",
-          "title": "Narrow the Suspicious Lines",
-          "text": "Look at lines 6–7 where Alex handles `arr[mid] == target` and ignores the `ans` variable."
+          "title": "Check what happens on a match",
+          "text": "Read lines 6–7. What does Alex do as soon as the values match?"
         },
         {
           "step": 2,
           "kind": "failing_test_hint",
-          "title": "Edge-Case Counterexample Hint",
-          "text": "Try an array with duplicate targets where the middle hit is not the first copy, like arr=[1, 2, 2, 2, 5] with target=2."
+          "title": "Try repeated numbers",
+          "text": "Search for 2 in [1, 2, 2, 2, 5]. Which copy does the code find first?"
         },
         {
           "step": 3,
           "kind": "concept_card",
-          "title": "Concept Card: Loop Invariant with Saved Candidate",
-          "text": "Maintain the invariant that `ans` always stores the earliest confirmed index of `target` found so far. When `arr[mid] == target`, save `ans = mid` and search the left half (`right = mid - 1`) so an earlier match replaces `ans` and no match still returns `ans`."
+          "title": "Save the match and look left",
+          "text": "Save mid in ans when you find a match. Set `right = mid - 1` to look for an earlier copy. Return ans when the loop ends."
         }
       ],
       "presets": [
@@ -414,6 +499,24 @@
           "array": [2, 2, 2],
           "target": 2,
           "expected_to_break": true
+        },
+        {
+          "label": "Repeated negative target at the front (Breaks)",
+          "array": [-7, -7, -7, -2],
+          "target": -7,
+          "expected_to_break": true
+        },
+        {
+          "label": "Two copies with the first at the middle (Passes)",
+          "array": [-5, -2, -2, 4],
+          "target": -2,
+          "expected_to_break": false
+        },
+        {
+          "label": "Missing target among duplicates (Passes)",
+          "array": [-3, -3, 0, 0],
+          "target": -1,
+          "expected_to_break": false
         }
       ],
       "pushback_defense": {
