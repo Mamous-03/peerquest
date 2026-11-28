@@ -7,6 +7,7 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 from botocore.exceptions import ClientError
 
@@ -162,6 +163,70 @@ class ContentAndPromptTests(unittest.TestCase):
         self.assertIn("plain English", messages[0]["content"])
         self.assertEqual([item["role"] for item in messages], ["system", "user", "assistant", "user"])
         self.assertIn("guardrail_note: Field required", messages[-1]["content"])
+
+    def test_bedrock_failover_to_openrouter_and_demo_fallback(self):
+        with TemporaryDirectory() as directory:
+            env = Path(directory) / ".env"
+            env.write_text(
+                "AWS_ACCESS_KEY_ID=test-ak\n"
+                "AWS_SECRET_ACCESS_KEY=test-sk\n"
+                "LLM_PROVIDER=bedrock\n"
+                "OPENROUTER_API_KEY=test-or-key\n",
+                encoding="utf-8",
+            )
+            client = PeerQuestBedrockClient(env_path=env)
+
+        self.assertEqual(client._openrouter_model, "openai/gpt-4o-mini")
+        self.assertTrue(client.configured)
+        self.assertTrue(client.openrouter_configured)
+
+        throttled = ClientError(
+            {"Error": {"Code": "ThrottlingException", "Message": "secret"}},
+            "Converse",
+        )
+
+        class FailingRuntime:
+            def converse(self, **kwargs):
+                raise throttled
+
+        client._brt = FailingRuntime()
+
+        valid = PeerResponseSchema(
+            message="Let's check that with a test.",
+            stance="skeptical",
+            conviction_pct=80,
+            conceded=False,
+            guardrail_note="A test is still needed.",
+        )
+        ok_body = BytesIO(
+            json.dumps({"choices": [{"message": {"content": valid.model_dump_json()}}]}).encode()
+        )
+        with patch("backend.bedrock_client.urlopen", return_value=ok_body) as send:
+            with self.assertLogs("backend.bedrock_client", level="WARNING") as captured:
+                reply, source, model = generate_pin(client)
+        logs = " ".join(captured.output)
+        self.assertEqual((reply, source, model), (valid, "openrouter", "openai/gpt-4o-mini"))
+        self.assertEqual(send.call_count, 1)
+        self.assertIn("ThrottlingException", logs)
+        self.assertIn("failing over to openrouter", logs)
+        self.assertNotIn("secret", logs)
+
+        http_err = HTTPError(
+            "https://openrouter.ai/api/v1/chat/completions",
+            503,
+            "Service Unavailable",
+            {},
+            None,
+        )
+        with patch("backend.bedrock_client.urlopen", side_effect=http_err):
+            with self.assertLogs("backend.bedrock_client", level="WARNING") as captured_down:
+                reply_fb, source_fb, model_fb = generate_pin(client)
+        logs_down = " ".join(captured_down.output)
+        self.assertEqual(source_fb, "demo_fallback")
+        self.assertEqual(model_fb, "openai/gpt-4o-mini:fallback")
+        self.assertFalse(reply_fb.conceded)
+        self.assertIn("HTTP 503", logs_down)
+        self.assertNotIn("secret", logs_down)
 
     def test_live_verifier_reaction_for_every_preset(self):
         client = PeerQuestBedrockClient()

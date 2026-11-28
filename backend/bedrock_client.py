@@ -31,6 +31,7 @@ DEFAULT_FAST_MODEL = "eu.amazon.nova-lite-v1:0"
 DEFAULT_DYNAMODB_TABLE = "team11-peerquest-memory"
 DEFAULT_S3_BUCKET = "team11-peerquest-notes"
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+DEFAULT_OPENROUTER_MODEL = "openai/gpt-4o-mini"
 PLAIN_ENGLISH_RULES = (
     " Use plain English for all text the student reads. Use short sentences and common words. "
     "Explain any needed technical term in a few words. Keep code, values, and JSON keys exact. "
@@ -151,21 +152,21 @@ class PeerQuestBedrockClient:
             logger.error("Unknown LLM_PROVIDER. Using Bedrock.")
             self.provider = "bedrock"
         self._openrouter_key = (values.get("OPENROUTER_API_KEY") or "").strip()
-        self._openrouter_model = (values.get("OPENROUTER_MODEL_ID") or "").strip()
+        self._openrouter_model = (
+            (values.get("OPENROUTER_MODEL_ID") or "").strip()
+            or DEFAULT_OPENROUTER_MODEL
+        )
         self.openrouter_configured = bool(self._openrouter_key and self._openrouter_model)
 
         if bedrock_runtime is not None:
             self.provider = "bedrock"
+            self.openrouter_configured = False
             self._brt = bedrock_runtime
             self.configured = True
             return
 
-        if self.provider == "openrouter":
-            self._brt = None
-            self.configured = False
-            if not self.openrouter_configured:
-                logger.error("OpenRouter requires OPENROUTER_API_KEY and OPENROUTER_MODEL_ID.")
-            return
+        if self.provider == "openrouter" and not self.openrouter_configured:
+            logger.error("OpenRouter requires OPENROUTER_API_KEY.")
 
         access_key = (values.get("AWS_ACCESS_KEY_ID") or "").strip()
         secret_key = (values.get("AWS_SECRET_ACCESS_KEY") or "").strip()
@@ -192,30 +193,35 @@ class PeerQuestBedrockClient:
         )
         self.configured = True
 
-    def generate_structured(
+    def _provider_chain(self) -> list[str]:
+        """Return configured providers ordered primary-first, backup-second."""
+        order = (
+            ["openrouter", "bedrock"]
+            if self.provider == "openrouter"
+            else ["bedrock", "openrouter"]
+        )
+        ready_map = {
+            "bedrock": self.configured and self._brt is not None,
+            "openrouter": self.openrouter_configured,
+        }
+        return [name for name in order if ready_map[name]]
+
+    def _attempt_provider(
         self,
+        provider: str,
         model_id: str,
         system_prompt: str,
         user_prompt: str,
         schema_cls: type[SchemaT],
-        fallback_factory: Callable[[], SchemaT],
-        max_retries: int = 1,
-        demo_mode: bool = False,
-    ) -> tuple[SchemaT, str, str]:
-        """Call the selected provider, with one JSON repair retry by default."""
-        openrouter = self.provider == "openrouter"
-        ready = self.openrouter_configured if openrouter else self.configured
-        if demo_mode or not ready:
-            return fallback_factory(), "demo_fallback", "deterministic-fallback"
-
-        if openrouter:
-            model_id = self._openrouter_model
-        max_tokens = 1400 if schema_cls is DreamBlueprintSchema else 700
+        max_tokens: int,
+        max_retries: int,
+    ) -> Optional[SchemaT]:
+        """Call one provider with JSON schema repair retries; return None on failure."""
         messages = [{"role": "user", "content": user_prompt}]
 
         for attempt in range(max_retries + 1):
             try:
-                if openrouter:
+                if provider == "openrouter":
                     raw_text = _openrouter_text(
                         self._openrouter_key, model_id, system_prompt, messages, max_tokens
                     )
@@ -240,22 +246,21 @@ class PeerQuestBedrockClient:
                     error_code = exc.response.get("Error", {}).get("Code", error_code)
                 elif isinstance(exc, HTTPError):
                     error_code = f"HTTP {exc.code}"
-                logger.error("%s request failed for %s (%s).", self.provider, model_id, error_code)
-                break
+                logger.error("%s request failed for %s (%s).", provider, model_id, error_code)
+                return None
 
             try:
                 payload = parse_json_object(raw_text)
-                validated = schema_cls.model_validate(payload)
-                return validated, self.provider, model_id
+                return schema_cls.model_validate(payload)
             except ValueError as exc:
                 final_attempt = attempt >= max_retries
                 logger.log(
                     logging.ERROR if final_attempt else logging.WARNING,
                     "%s response from %s failed %s validation on attempt %d (%s).",
-                    self.provider, model_id, schema_cls.__name__, attempt + 1, type(exc).__name__,
+                    provider, model_id, schema_cls.__name__, attempt + 1, type(exc).__name__,
                 )
                 if final_attempt:
-                    break
+                    return None
                 correction = "Your previous answer must be one complete JSON object."
                 if isinstance(exc, ValidationError):
                     issues = [
@@ -275,7 +280,49 @@ class PeerQuestBedrockClient:
                     }
                 )
 
-        return fallback_factory(), "demo_fallback", f"{model_id}:fallback"
+        return None
+
+    def generate_structured(
+        self,
+        model_id: str,
+        system_prompt: str,
+        user_prompt: str,
+        schema_cls: type[SchemaT],
+        fallback_factory: Callable[[], SchemaT],
+        max_retries: int = 1,
+        demo_mode: bool = False,
+    ) -> tuple[SchemaT, str, str]:
+        """Call primary provider, fail over to backup if configured, then Demo Fallback."""
+        providers = self._provider_chain()
+        if demo_mode or not providers:
+            return fallback_factory(), "demo_fallback", "deterministic-fallback"
+
+        max_tokens = 1400 if schema_cls is DreamBlueprintSchema else 700
+        last_model_id = model_id
+
+        for idx, active_provider in enumerate(providers):
+            active_model = self._openrouter_model if active_provider == "openrouter" else model_id
+            last_model_id = active_model
+            validated = self._attempt_provider(
+                provider=active_provider,
+                model_id=active_model,
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                schema_cls=schema_cls,
+                max_tokens=max_tokens,
+                max_retries=max_retries,
+            )
+            if validated is not None:
+                return validated, active_provider, active_model
+            if idx + 1 < len(providers):
+                logger.warning(
+                    "Provider %s failed for %s; failing over to %s.",
+                    active_provider,
+                    active_model,
+                    providers[idx + 1],
+                )
+
+        return fallback_factory(), "demo_fallback", f"{last_model_id}:fallback"
 
     def generate_pin_reaction(
         self,
