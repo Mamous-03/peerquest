@@ -1,0 +1,179 @@
+{
+  "binary_search_vault": {
+    "intro": {
+      "standard": "My binary search looks clean to me. If you see a flaw, pin the exact line and prove it.",
+      "plain": "I think my search code is correct. If something is wrong, click that line and show me a test that fails."
+    },
+    "needReason": {
+      "standard": "Write a short reason before you pin my line. A mark with no sentence is just a guess.",
+      "plain": "Write one sentence about why that line is wrong. Then I will look."
+    },
+    "falsePin": {
+      "standard": "Line {line} is fine. Look at the line that decides when the loop stops.",
+      "plain": "Line {line} is not the mistake. Look at the while line."
+    },
+    "pinOk": {
+      "standard": "Okay, you suspect line {line}. Give me one concrete input where my code returns the wrong answer.",
+      "plain": "You marked line {line}. Now give me one input where my answer is wrong."
+    },
+    "verifyPass": {
+      "standard": "See? My code returned {actual}, same as expected {expected}. You have not broken it yet.",
+      "plain": "My code returned {actual}. The right answer is also {expected}. This test does not break it."
+    },
+    "verifyFail": {
+      "standard": "My code returned {actual} instead of {expected}. I still worry that changing line {line} creates a worse bug.",
+      "plain": "My code returned {actual}, but the right answer is {expected}. I am still afraid the fix will break something else."
+    },
+    "hold": {
+      "standard": "That holds. I rewrote line {line}. Your counterexample passes on the updated draft.",
+      "plain": "That reason works. I changed line {line}. Your test passes now."
+    },
+    "fold": {
+      "standard": "Glad you agree. I will keep line {line} exactly as it is.",
+      "plain": "Good, you agree with me. I will not change line {line}."
+    },
+    "surface": {
+      "standard": "I hear the edit. I still do not know why the loop is guaranteed to stop. Say that part.",
+      "plain": "You told me what to change. You did not say why the loop stops. Explain that."
+    },
+    "badInput": {
+      "standard": "That is not a test I can run. Give me a clean list of integers.",
+      "plain": "I cannot run that. Use whole numbers, separated by commas."
+    },
+    "pushback": {
+      "excusePlain": "If I write while left <= right, will the loop run forever when left and right are the same? I want to keep < so it feels safe.",
+      "options": {
+        "hold_firm": {
+          "title": "Show that the range gets smaller",
+          "reply": "When left and right are equal, mid is that same spot. If it is the target, we return. If not, left or right moves past it, so the loop stops."
+        },
+        "fold_to_peer": {
+          "title": "Agree with Alex",
+          "reply": "You are right. Using <= might never stop. Better keep < and leave the line as it is."
+        },
+        "surface_guess": {
+          "title": "Change it without explaining",
+          "reply": "Just change < to <=. The test we care about will pass, so we are done."
+        }
+      }
+    }
+  },
+  "insertion_sort_gate": {
+    "intro": {
+      "standard": "My insertion sort shifts larger items right and drops the key into place. Pin a flaw and break it with an input.",
+      "plain": "I think my sort is correct. Click the bad line and give me a list it sorts wrong."
+    },
+    "needReason": {
+      "standard": "Add a reason. I will not treat a silent pin as a review.",
+      "plain": "Write one sentence. I need to know why you chose that line."
+    },
+    "falsePin": {
+      "standard": "Line {line} is doing its job. Inspect the inner loop's stop condition.",
+      "plain": "Line {line} is fine. Look at the line that decides how far left we shift."
+    },
+    "pinOk": {
+      "standard": "Line {line} is your suspect. Show me one array that does not end up sorted.",
+      "plain": "You marked line {line}. Give me a list that my code does not sort."
+    },
+    "verifyPass": {
+      "standard": "That list came out as {actual}, which matches {expected}. Still not a counterexample.",
+      "plain": "I got {actual}. That matches {expected}. This list does not show a bug."
+    },
+    "verifyFail": {
+      "standard": "I produced {actual}, not {expected}. Even so, I think a wider condition reads off the front of the list.",
+      "plain": "I produced {actual}, not {expected}. I still think the fix will read past the start of the list."
+    },
+    "hold": {
+      "standard": "The short-circuit explanation holds. Line {line} now includes index 0, and your list sorts.",
+      "plain": "That explanation works. I changed line {line}. Your list sorts now."
+    },
+    "fold": {
+      "standard": "Right — negative indexes are scary. Line {line} stays as written.",
+      "plain": "Okay. Negative indexes sound bad. I will not change line {line}."
+    },
+    "surface": {
+      "standard": "Changing the operator is not a reason. Tell me what happens to j after it passes 0.",
+      "plain": "Saying 'change the sign' is not enough. Tell me what happens when j goes past 0."
+    },
+    "badInput": {
+      "standard": "I need a plain list of integers to sort.",
+      "plain": "Give me whole numbers separated by commas."
+    },
+    "pushback": {
+      "excusePlain": "If j is allowed to be 0, then j becomes -1. Does arr[-1] read the wrong end of the list?",
+      "options": {
+        "hold_firm": {
+          "title": "The check stops before the bad read",
+          "reply": "The condition checks j >= 0 first. When j is -1, the list is not read. The key is then written at index 0."
+        },
+        "fold_to_peer": {
+          "title": "Agree about the negative index",
+          "reply": "Good catch. j = -1 would read the end of the list in Python. Keep j > 0."
+        },
+        "surface_guess": {
+          "title": "Switch the sign only",
+          "reply": "Just change > to >= and see if the tests turn green."
+        }
+      }
+    }
+  },
+  "pushback_drill": {
+    "intro": {
+      "standard": "I already fixed my loop to while left <= right. This duplicate search returns the first index. Break it if you can.",
+      "plain": "I fixed the loop. I think this finds the first copy of the number. Show me a list where I am wrong."
+    },
+    "needReason": {
+      "standard": "Say why that line fails. Confidence is not a reason.",
+      "plain": "Tell me why that line is wrong, in one sentence."
+    },
+    "falsePin": {
+      "standard": "Line {line} is not the miss. Watch what happens the moment I see the target.",
+      "plain": "Line {line} is not the bug. Look at what I do when I find the number."
+    },
+    "pinOk": {
+      "standard": "You marked line {line}. I want a list with repeated targets where my index is not the first one.",
+      "plain": "You marked line {line}. Give me a list where the number repeats and I return the wrong index."
+    },
+    "verifyPass": {
+      "standard": "I returned {actual}, and the first index really is {expected}. That list does not hurt the draft.",
+      "plain": "I returned {actual}. The first index is {expected}. This list still works."
+    },
+    "verifyFail": {
+      "standard": "I returned {actual}, but the first match is {expected}. If I keep searching left I might throw the match away.",
+      "plain": "I returned {actual}, but the first match is {expected}. If I keep looking left, I might lose the match."
+    },
+    "hold": {
+      "standard": "Saving the match before narrowing is the invariant. Line {line} is updated and your list returns the first index.",
+      "plain": "Saving the index first is the right idea. I changed line {line}. Your list now returns the first match."
+    },
+    "fold": {
+      "standard": "Yes. Searching past a match feels reckless. I will keep the early return.",
+      "plain": "You are right. Looking past a match is risky. I will keep the early return."
+    },
+    "surface": {
+      "standard": "Tell me what variable remembers the match. 'Change line 7' is not a defense.",
+      "plain": "Which variable remembers the match? 'Change the line' is not an explanation."
+    },
+    "badInput": {
+      "standard": "I need a sorted list of integers and one target.",
+      "plain": "I need a sorted list of whole numbers and one target."
+    },
+    "pushback": {
+      "excusePlain": "If I keep searching to the left after I find the target, I might lose the only match and return -1.",
+      "options": {
+        "hold_firm": {
+          "title": "Save the match, then look left",
+          "reply": "We store ans = mid before we set right = mid - 1. If there is no earlier copy, ans is still there when the loop ends."
+        },
+        "fold_to_peer": {
+          "title": "Agree that the match would be lost",
+          "reply": "Good point. Moving right past mid could return -1. Keep the early return."
+        },
+        "surface_guess": {
+          "title": "Edit the line, skip ans",
+          "reply": "Just stop returning mid on that line. It works on duplicates."
+        }
+      }
+    }
+  }
+}
