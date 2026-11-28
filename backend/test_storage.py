@@ -200,6 +200,25 @@ def test_memory_api_persistence_and_reset() -> None:
             _assert("openrouter_configured" in health, "Missing openrouter_configured in /health")
             _assert(bool(health["openrouter_model"]), "Missing openrouter_model in /health")
 
+            # 0. Check GET /chapters lecture_material + initial GET /learner/student_a/roadmap
+            st_ch, _, ch_data = _http_request(base_url, "GET", "/chapters")
+            _assert(st_ch == 200 and len(ch_data["chapters"]) == 3, "GET /chapters failed")
+            _assert(
+                all(ch.get("lecture_material") is not None for ch in ch_data["chapters"]),
+                "Every chapter must include lecture_material",
+            )
+
+            st_rm0, _, rm_init = _http_request(base_url, "GET", "/learner/student_a/roadmap")
+            _assert(st_rm0 == 200, f"Initial roadmap failed: {st_rm0}")
+            _assert(len(rm_init["weeks"]) == 3, f"Expected 3 weeks, got {len(rm_init['weeks'])}")
+            _assert(not rm_init["weeks"][0]["locked"], "Week 1 must start unlocked")
+            _assert(rm_init["weeks"][1]["locked"] and rm_init["weeks"][2]["locked"], "Weeks 2 and 3 must be locked")
+            _assert(rm_init["completion_pct"] == 0, "Initial completion_pct must be 0")
+            m_week1 = rm_init["weeks"][0]["missions"]
+            _assert(m_week1[0]["status"] == "unlocked" and not m_week1[0]["locked"], "Mission 1 must start unlocked")
+            _assert(m_week1[1]["locked"] and m_week1[2]["locked"], "Missions 2 and 3 must start locked")
+            _assert(rm_init["dreamer_flaw_choice"]["source"] == "initial_profile", "Expected initial_profile flaw source")
+
             # 1. Start student_a Path A session
             st_start, _, start_a = _http_request(
                 base_url,
@@ -209,6 +228,29 @@ def test_memory_api_persistence_and_reset() -> None:
             )
             _assert(st_start == 200, f"Start failed: {st_start}")
             sid_a = start_a["session"]["session_id"]
+
+            # Screen 3 AI peer chat (alternative reasoning before bug proof)
+            st_chat, _, chat_resp = _http_request(
+                base_url,
+                "POST",
+                "/session/chat",
+                payload={
+                    "session_id": sid_a,
+                    "student_message": "Does your loop still check when only one item remains?",
+                    "demo_mode": True,
+                },
+            )
+            _assert(st_chat == 200, f"POST /session/chat failed: {st_chat}")
+            _assert(chat_resp["peer_response"]["conceded"] is False, "Chat must not concede prematurely")
+            _assert(chat_resp["step_log"]["event_type"] == "PEER_CHAT", "Expected PEER_CHAT step log")
+
+            st_bad_chat, _, _ = _http_request(
+                base_url,
+                "POST",
+                "/session/chat",
+                payload={"session_id": sid_a, "student_message": "   ", "demo_mode": True},
+            )
+            _assert(st_bad_chat == 422, f"Expected 422 for blank student_message, got {st_bad_chat}")
 
             # Reveal 1 hint + 1 wrong pin to track cumulative metrics
             st_h, _, _ = _http_request(
@@ -308,6 +350,20 @@ def test_memory_api_persistence_and_reset() -> None:
             _assert(prog_a["pushback_outcomes"]["hold_firm"] == 1, "Expected hold_firm count=1")
             _assert(len(prog_a["recent_dreams"]) == 1, "Expected 1 stored Dream history item")
 
+            st_rm_a, _, rm_a = _http_request(base_url, "GET", "/learner/student_a/roadmap")
+            _assert(st_rm_a == 200, f"Path A roadmap failed: {st_rm_a}")
+            m_a = rm_a["weeks"][0]["missions"]
+            _assert(m_a[0]["status"] == "completed", "Mission 1 must be completed after Path A")
+            _assert(
+                m_a[1]["status"] == "unlocked" and not m_a[1]["locked"],
+                "Mission 2 (Insertion Sort Gate) must unlock after Path A",
+            )
+            _assert(
+                rm_a["dreamer_flaw_choice"]["source"] == "dreamer_history"
+                and rm_a["dreamer_flaw_choice"]["next_chapter_id"] == "chapter_2a_insertion_sort",
+                "Dreamer flaw choice must target chapter_2a_insertion_sort",
+            )
+
             # 3. Cross-session mastery carryover into Chapter 2A
             st_ch2, _, ch2_start = _http_request(
                 base_url,
@@ -387,6 +443,22 @@ def test_memory_api_persistence_and_reset() -> None:
                 payload={"learner_id": "student_b", "chapter_id": "pushback_drill"},
             )
             _assert("sycophancy" in ch2b["session"]["blind_spots"], "Chapter 2B must inherit active blind spot")
+
+            st_rm_b, _, rm_b = _http_request(base_url, "GET", "/learner/student_b/roadmap")
+            _assert(st_rm_b == 200, f"Path B roadmap failed: {st_rm_b}")
+            m_b = rm_b["weeks"][0]["missions"]
+            _assert(
+                m_b[2]["status"] == "unlocked" and not m_b[2]["locked"],
+                "Mission 3 (Targeted Pushback Drill) must unlock after Path B",
+            )
+            _assert(
+                rm_b["dreamer_flaw_choice"]["next_chapter_id"] == "chapter_2b_pushback_drill",
+                "Dreamer flaw choice must target chapter_2b_pushback_drill",
+            )
+            _assert(
+                any("sycophancy" in item for item in rm_b["dreamer_flaw_choice"]["based_on_mistakes"]),
+                "Dreamer flaw choice must cite sycophancy mistake",
+            )
             _http_request(base_url, "POST", "/learner/student_b/reset")
 
             # 6. Notes upload & list (memory fallback) + validation checks

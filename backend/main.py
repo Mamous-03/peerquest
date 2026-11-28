@@ -21,16 +21,21 @@ from backend.schemas import (
     DreamHistoryItemSchema,
     DreamRequest,
     DreamResponse,
+    DreamerFlawChoiceSchema,
     HealthResponse,
     HintRequest,
     HintResponse,
     HintStepSchema,
     LearnerProfileSummarySchema,
     LearnerProgressResponse,
+    LearnerRoadmapResponse,
+    LectureMaterialSchema,
     NoteDeleteResponse,
     NoteUploadRequest,
     NoteUploadResponse,
     NotesListResponse,
+    PeerChatRequest,
+    PeerChatResponse,
     PeerResponseSchema,
     PinRequest,
     PinResponse,
@@ -41,6 +46,8 @@ from backend.schemas import (
     PushbackRequest,
     PushbackResponse,
     ResetLearnerResponse,
+    RoadmapMissionSchema,
+    RoadmapWeekSchema,
     SessionDetailResponse,
     SessionStateSchema,
     SignalItemSchema,
@@ -131,8 +138,52 @@ def _build_cors_origins() -> list[str]:
     return origins
 
 
+CHAPTER_ROADMAP_META: dict[str, dict[str, Any]] = {
+    "chapter_1_binary_search": {
+        "week_number": 1,
+        "week_title": "Week 1: Search & Loop Bounds",
+        "mission_number": 1,
+        "flaw_focus": "Loop boundary condition on 1-element intervals",
+        "lecture_material": LectureMaterialSchema(
+            topic="Binary Search & Closed Intervals",
+            summary="Binary search splits a sorted range [left, right] in half on every step.",
+            key_rule="Keep while left <= right when [left, right] includes both ends.",
+            worked_example="On arr=[5], target=5: left=0, right=0. Only left <= right enters the loop and checks arr[0].",
+            common_trap="Using strict left < right skips the last unchecked element.",
+        ),
+    },
+    "chapter_2a_insertion_sort": {
+        "week_number": 1,
+        "week_title": "Week 1: Search & Loop Bounds",
+        "mission_number": 2,
+        "flaw_focus": "Index-0 boundary transfer in shifting loops",
+        "lecture_material": LectureMaterialSchema(
+            topic="Insertion Sort & Index-0 Shifting",
+            summary="Insertion sort shifts larger items right until the key reaches its sorted slot.",
+            key_rule="Check while j >= 0 and arr[j] > key so index 0 is compared before placing key.",
+            worked_example="On arr=[3, 1, 2], key=1 starts at j=0. Only j >= 0 shifts 3 right and places 1 at index 0.",
+            common_trap="Using j > 0 leaves arr[0] frozen even when a smaller value arrives.",
+        ),
+    },
+    "chapter_2b_pushback_drill": {
+        "week_number": 1,
+        "week_title": "Week 1: Search & Loop Bounds",
+        "mission_number": 3,
+        "flaw_focus": "Early return on duplicates under peer pushback",
+        "lecture_material": LectureMaterialSchema(
+            topic="First-Occurrence Binary Search & Loop Invariants",
+            summary="First-occurrence search records a match and keeps narrowing left for earlier copies.",
+            key_rule="Save ans = mid when arr[mid] == target, then move right = mid - 1 to keep searching left.",
+            worked_example="On arr=[1, 2, 2, 2, 5], target=2: mid=2 matches, save ans=2, search [0, 1] to find index 1.",
+            common_trap="Returning mid immediately misses earlier duplicates to the left.",
+        ),
+    },
+}
+
+
 def _to_public_chapter(chapter: dict[str, Any]) -> PublicChapterSchema:
     """Convert raw chapter JSON to client-safe schema (omits answer key bug_line)."""
+    meta = CHAPTER_ROADMAP_META.get(chapter["chapter_id"], {})
     return PublicChapterSchema(
         chapter_id=chapter["chapter_id"],
         slug=chapter["slug"],
@@ -154,6 +205,10 @@ def _to_public_chapter(chapter: dict[str, Any]) -> PublicChapterSchema:
         total_hints=len(chapter["hint_ladder"]),
         mission_brief=chapter.get("mission_brief"),
         practical_example=chapter.get("practical_example"),
+        week_number=int(meta.get("week_number", 1)),
+        week_title=str(meta.get("week_title", "Week 1: Search & Loop Bounds")),
+        mission_number=int(meta.get("mission_number", chapter["chapter_number"])),
+        lecture_material=meta.get("lecture_material"),
     )
 
 
@@ -1316,4 +1371,199 @@ def delete_learner_note(learner_id: str, note_id: str) -> NoteDeleteResponse:
         note_id=clean_note_id,
         deleted=deleted,
         storage_backend="s3" if STORE.s3_ready else "memory",
+    )
+
+
+@app.post("/session/chat", response_model=PeerChatResponse, tags=["Gameplay"])
+def chat_with_peer(req: PeerChatRequest) -> PeerChatResponse:
+    """Discuss the current mission code with AI peer Alex under strict guardrails."""
+    record = _get_session_record(req.session_id)
+    state = record.state
+    chapter = QUEST_PACK["chapters_by_id"][record.chapter_id]
+
+    clean_msg = req.student_message.strip()
+    if len(clean_msg) < 2:
+        raise HTTPException(
+            status_code=422,
+            detail="student_message must contain at least 2 non-whitespace characters.",
+        )
+
+    peer_response, ai_source, model_id = BEDROCK_CLIENT.generate_peer_chat(
+        chapter_title=chapter["title"],
+        code_lines=list(state.code_lines),
+        student_message=clean_msg,
+        conviction_pct=state.conviction_pct,
+        counterexample_broken=state.counterexample_broken,
+        flaw_resolved=state.flaw_resolved,
+        demo_mode=req.demo_mode,
+    )
+
+    step_log = _append_step_log(
+        record,
+        event_type="PEER_CHAT",
+        summary=f"Discussed mission with Alex: {clean_msg[:120]}",
+        guardrail_enforced=True,
+        details={"student_message": clean_msg[:200], "conceded": peer_response.conceded},
+    )
+    _persist_session(record)
+
+    return PeerChatResponse(
+        session=state,
+        peer_response=peer_response,
+        ai_source=ai_source,  # type: ignore[arg-type]
+        model_id=model_id,
+        step_log=step_log,
+    )
+
+
+@app.get(
+    "/learner/{learner_id}/roadmap",
+    response_model=LearnerRoadmapResponse,
+    tags=["Learner"],
+)
+def get_learner_roadmap(learner_id: str) -> LearnerRoadmapResponse:
+    """Return weeks (Screen 1), mission lock states (Screen 2), and Dreamer flaw choice (Screen 5)."""
+    profile = _resolve_profile(learner_id)
+    canonical_id = profile["learner_id"]
+    learner_profile = _get_or_init_learner_profile(profile, persist_if_missing=False)
+
+    unlocked_set = set(
+        learner_profile.get("unlocked_chapters") or ["chapter_1_binary_search"]
+    )
+    completed_set = set(learner_profile.get("completed_chapters") or [])
+    active_blind_spots = list(learner_profile.get("active_blind_spots") or [])
+    pushback_outcomes = dict(learner_profile.get("pushback_outcomes") or {})
+    total_false_positives = int(learner_profile.get("total_false_positives", 0))
+    recent_dreams = STORE.list_dream_history(canonical_id, limit=5)
+
+    ordered_chapters = sorted(
+        QUEST_PACK["chapters"],
+        key=lambda ch: int(
+            CHAPTER_ROADMAP_META.get(ch["chapter_id"], {}).get(
+                "mission_number", ch["chapter_number"]
+            )
+        ),
+    )
+    week1_missions: list[RoadmapMissionSchema] = []
+    for ch in ordered_chapters:
+        cid = ch["chapter_id"]
+        meta = CHAPTER_ROADMAP_META.get(cid, {})
+        if cid in completed_set:
+            mission_status = "completed"
+        elif cid in unlocked_set:
+            mission_status = "unlocked"
+        else:
+            mission_status = "locked"
+        week1_missions.append(
+            RoadmapMissionSchema(
+                chapter_id=cid,
+                slug=ch["slug"],
+                mission_number=int(meta.get("mission_number", ch["chapter_number"])),
+                title=ch["title"],
+                room_name=ch["room_name"],
+                difficulty=ch["difficulty"],
+                status=mission_status,  # type: ignore[arg-type]
+                locked=mission_status == "locked",
+                unlock_condition=ch["unlock_condition"],
+                mission_brief=ch.get("mission_brief"),
+                practical_example=ch.get("practical_example"),
+                flaw_focus=str(meta.get("flaw_focus", ch["mastery_skill_key"])),
+            )
+        )
+
+    completed_count = sum(1 for item in week1_missions if item.status == "completed")
+    total_missions = max(1, len(week1_missions))
+    completion_pct = round((completed_count / total_missions) * 100)
+    week1_status = (
+        "completed" if completed_count == len(week1_missions) else "unlocked"
+    )
+
+    weeks = [
+        RoadmapWeekSchema(
+            week_number=1,
+            title="Week 1: Search & Loop Bounds",
+            subtitle=f"{len(week1_missions)} interactive missions with Alex",
+            status=week1_status,  # type: ignore[arg-type]
+            locked=False,
+            coming_soon=False,
+            missions=week1_missions,
+        ),
+        RoadmapWeekSchema(
+            week_number=2,
+            title="Week 2: Sorting & Invariants",
+            subtitle="Coming soon",
+            status="locked",
+            locked=True,
+            coming_soon=True,
+            missions=[],
+        ),
+        RoadmapWeekSchema(
+            week_number=3,
+            title="Week 3: Trees & Recursion",
+            subtitle="Coming soon",
+            status="locked",
+            locked=True,
+            coming_soon=True,
+            missions=[],
+        ),
+    ]
+
+    if recent_dreams:
+        latest_bp = recent_dreams[0].blueprint
+        next_cid = latest_bp.unlocked_chapter_id
+        next_meta = CHAPTER_ROADMAP_META.get(next_cid, {})
+        mistakes: list[str] = [
+            f"Active blind spot: {spot}" for spot in active_blind_spots
+        ]
+        mistakes.extend(item.original_text for item in latest_bp.pruned_logs[:2])
+        if total_false_positives > 0:
+            mistakes.append(f"{total_false_positives} false-positive line pins logged")
+        if int(pushback_outcomes.get("fold_to_peer", 0)) > 0:
+            mistakes.append("Folded under AI peer pushback")
+        if int(pushback_outcomes.get("surface_guess", 0)) > 0:
+            mistakes.append("Gave surface guess without termination proof")
+        if not mistakes:
+            mistakes.append("Previous mission completed with verified counterexample proof")
+
+        dreamer_flaw_choice = DreamerFlawChoiceSchema(
+            next_chapter_id=next_cid,
+            next_chapter_slug=latest_bp.unlocked_chapter_slug,
+            next_chapter_title=latest_bp.next_chapter_title,
+            chosen_flaw_focus=str(
+                next_meta.get("flaw_focus", "Algorithm boundary check")
+            ),
+            reason=latest_bp.rationale[:400],
+            based_on_mistakes=mistakes[:5],
+            source="dreamer_history",
+        )
+    else:
+        ch1 = QUEST_PACK["chapters_by_id"]["chapter_1_binary_search"]
+        ch1_meta = CHAPTER_ROADMAP_META["chapter_1_binary_search"]
+        seed_mistakes = [
+            item["text"] for item in profile.get("seeded_noisy_logs", [])[:2]
+        ]
+        if not seed_mistakes:
+            seed_mistakes = ["New learner profile: no completed missions yet"]
+        dreamer_flaw_choice = DreamerFlawChoiceSchema(
+            next_chapter_id=ch1["chapter_id"],
+            next_chapter_slug=ch1["slug"],
+            next_chapter_title=ch1["title"],
+            chosen_flaw_focus=str(ch1_meta["flaw_focus"]),
+            reason=(
+                f"Starter flaw selected for {profile['display_name']} before first Dreamer run."
+            ),
+            based_on_mistakes=seed_mistakes,
+            source="initial_profile",
+        )
+
+    return LearnerRoadmapResponse(
+        course=QUEST_PACK["course"],
+        learner=_to_profile_summary(profile),
+        storage_mode=STORE.storage_mode,
+        completed_count=completed_count,
+        total_missions=total_missions,
+        completion_pct=completion_pct,
+        weeks=weeks,
+        dreamer_flaw_choice=dreamer_flaw_choice,
+        updated_at_utc=str(learner_profile.get("updated_at_utc") or utc_now_iso()),
     )

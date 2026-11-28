@@ -170,6 +170,18 @@ class PushbackOptionSchema(BaseModel):
     sample_reply: str
 
 
+class LectureMaterialSchema(BaseModel):
+    """Short course study card displayed beside the mission exercise (Screen 3)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    topic: str = Field(min_length=2, max_length=120)
+    summary: str = Field(min_length=10, max_length=500)
+    key_rule: str = Field(min_length=5, max_length=300)
+    worked_example: str = Field(min_length=5, max_length=400)
+    common_trap: str = Field(min_length=5, max_length=300)
+
+
 class PublicChapterSchema(BaseModel):
     """Public chapter payload sent to frontend (omits answer key bug_line)."""
 
@@ -195,6 +207,10 @@ class PublicChapterSchema(BaseModel):
     total_hints: int
     mission_brief: Optional[str] = None
     practical_example: Optional[str] = None
+    week_number: int = 1
+    week_title: str = "Week 1: Search & Loop Bounds"
+    mission_number: int = 1
+    lecture_material: Optional[LectureMaterialSchema] = None
 
 
 class LearnerProfileSummarySchema(BaseModel):
@@ -574,3 +590,88 @@ class NoteDeleteResponse(BaseModel):
     note_id: str = Field(min_length=1, max_length=80)
     deleted: bool
     storage_backend: Literal["s3", "memory"]
+
+
+class PeerChatRequest(BaseModel):
+    """Student question or reasoning sent to AI peer Alex during an active mission."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    session_id: str = Field(min_length=1, max_length=64)
+    student_message: str = Field(min_length=2, max_length=600)
+    demo_mode: StrictBool = False
+
+
+class PeerChatResponse(BaseModel):
+    """AI peer Alex's alternative reasoning reply under strict non-concession guardrails."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    session: SessionStateSchema
+    peer_response: PeerResponseSchema
+    ai_source: Literal["bedrock", "openrouter", "demo_fallback"]
+    model_id: str
+    step_log: StepLogEntry
+
+
+class RoadmapMissionSchema(BaseModel):
+    """One mission node inside a course week (Screen 2)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    chapter_id: str = Field(min_length=1, max_length=64)
+    slug: str = Field(min_length=1, max_length=64)
+    mission_number: int = Field(ge=1)
+    title: str = Field(min_length=1, max_length=160)
+    room_name: str = Field(min_length=1, max_length=120)
+    difficulty: str = Field(min_length=1, max_length=64)
+    status: Literal["unlocked", "completed", "locked"]
+    locked: bool
+    unlock_condition: str = Field(min_length=1, max_length=200)
+    mission_brief: Optional[str] = None
+    practical_example: Optional[str] = None
+    flaw_focus: str = Field(min_length=3, max_length=160)
+
+
+class RoadmapWeekSchema(BaseModel):
+    """One week card on the course overview (Screen 1) containing mission nodes (Screen 2)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    week_number: int = Field(ge=1)
+    title: str = Field(min_length=2, max_length=120)
+    subtitle: str = Field(min_length=2, max_length=200)
+    status: Literal["unlocked", "completed", "locked"]
+    locked: bool
+    coming_soon: bool = False
+    missions: list[RoadmapMissionSchema]
+
+
+class DreamerFlawChoiceSchema(BaseModel):
+    """Next AI peer flaw chosen by Dreamer from previous logged mistakes (Screen 5)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    next_chapter_id: str = Field(min_length=1, max_length=64)
+    next_chapter_slug: str = Field(min_length=1, max_length=64)
+    next_chapter_title: str = Field(min_length=1, max_length=160)
+    chosen_flaw_focus: str = Field(min_length=3, max_length=160)
+    reason: str = Field(min_length=5, max_length=400)
+    based_on_mistakes: list[str]
+    source: Literal["dreamer_history", "initial_profile"]
+
+
+class LearnerRoadmapResponse(BaseModel):
+    """Unified roadmap payload powering Screen 1 (Weeks), Screen 2 (Missions), and Screen 5 (Dreamer Flaw)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    course: str = Field(min_length=2, max_length=160)
+    learner: LearnerProfileSummarySchema
+    storage_mode: Literal["dynamodb", "memory"]
+    completed_count: int = Field(ge=0)
+    total_missions: int = Field(ge=1)
+    completion_pct: int = Field(ge=0, le=100)
+    weeks: list[RoadmapWeekSchema]
+    dreamer_flaw_choice: DreamerFlawChoiceSchema
+    updated_at_utc: str = Field(min_length=10, max_length=64)

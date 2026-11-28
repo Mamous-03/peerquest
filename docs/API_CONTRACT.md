@@ -126,7 +126,17 @@ Returns all public chapter definitions (omits the answer-key `bug_line`) and bot
       ],
       "total_hints": 3,
       "mission_brief": "Help Alex find why a number can go missing in a sorted list. Pin the line, show a test that fails, and explain why your fix stops.",
-      "practical_example": "A library app searches sorted book IDs. It must still check the ID when just one book is left in the search range."
+      "practical_example": "A library app searches sorted book IDs. It must still check the ID when just one book is left in the search range.",
+      "week_number": 1,
+      "week_title": "Week 1: Search & Loop Bounds",
+      "mission_number": 1,
+      "lecture_material": {
+        "topic": "Binary Search & Closed Intervals",
+        "summary": "Binary search splits a sorted range [left, right] in half on every step.",
+        "key_rule": "Keep while left <= right when [left, right] includes both ends.",
+        "worked_example": "On arr=[5], target=5: left=0, right=0. Only left <= right enters the loop and checks arr[0].",
+        "common_trap": "Using strict left < right skips the last unchecked element."
+      }
     }
   ],
   "demo_profiles": [
@@ -709,18 +719,118 @@ Deletes a saved GAD lecture note for a learner from S3 (`team11-peerquest-notes`
 
 ---
 
+### 15. `POST /session/chat`
+
+Lets the student ask AI peer Alex questions during an active mission (Screen 3). Alex responds with alternative reasoning under strict non-concession guardrails.
+
+**Request Body:**
+
+```json
+{
+  "session_id": "sess-a1b2c3d4e5",
+  "student_message": "Does your loop still check when only one item remains?",
+  "demo_mode": false
+}
+```
+
+**Response `200 OK`:**
+
+```json
+{
+  "session": { "...": "SessionStateSchema" },
+  "peer_response": {
+    "message": "My code looks right to me on normal inputs. Pin the line you distrust and test an input that breaks it.",
+    "stance": "confident",
+    "conviction_pct": 90,
+    "conceded": false,
+    "guardrail_note": "Guardrail active: pin a line and prove a failure in the verifier.",
+    "follow_up_prompt": "Pin a line or run a failing test input."
+  },
+  "ai_source": "bedrock",
+  "model_id": "eu.amazon.nova-lite-v1:0",
+  "step_log": { "...": "StepLogEntry (event_type=PEER_CHAT)" }
+}
+```
+
+---
+
+### 16. `GET /learner/{learner_id}/roadmap`
+
+Returns the learner's course overview across weeks (Screen 1), unlocked/completed/locked missions (Screen 2), and the next AI peer flaw chosen by Dreamer from previous logged mistakes (Screen 5).
+
+**Response `200 OK`:**
+
+```json
+{
+  "course": "TUM CIT · Grundlagen: Algorithmen und Datenstrukturen (IN0007)",
+  "learner": { "...": "LearnerProfileSummarySchema" },
+  "storage_mode": "dynamodb",
+  "completed_count": 1,
+  "total_missions": 3,
+  "completion_pct": 33,
+  "weeks": [
+    {
+      "week_number": 1,
+      "title": "Week 1: Search & Loop Bounds",
+      "subtitle": "3 interactive missions with Alex",
+      "status": "unlocked",
+      "locked": false,
+      "coming_soon": false,
+      "missions": [
+        {
+          "chapter_id": "chapter_1_binary_search",
+          "slug": "binary_search_vault",
+          "mission_number": 1,
+          "title": "Chapter 1: Binary Search Vault",
+          "room_name": "Binary Search Vault",
+          "difficulty": "Core",
+          "status": "completed",
+          "locked": false,
+          "unlock_condition": "Always unlocked (Entry Chapter)",
+          "mission_brief": "...",
+          "practical_example": "...",
+          "flaw_focus": "Loop boundary condition on 1-element intervals"
+        }
+      ]
+    },
+    {
+      "week_number": 2,
+      "title": "Week 2: Sorting & Invariants",
+      "subtitle": "Coming soon",
+      "status": "locked",
+      "locked": true,
+      "coming_soon": true,
+      "missions": []
+    }
+  ],
+  "dreamer_flaw_choice": {
+    "next_chapter_id": "chapter_2a_insertion_sort",
+    "next_chapter_slug": "insertion_sort_gate",
+    "next_chapter_title": "Chapter 2A: Insertion Sort Gate",
+    "chosen_flaw_focus": "Index-0 boundary transfer in shifting loops",
+    "reason": "...",
+    "based_on_mistakes": ["..."],
+    "source": "dreamer_history"
+  },
+  "updated_at_utc": "2026-11-28T13:10:00Z"
+}
+```
+
+---
+
 ## Frontend Dashboard Endpoint Map
 
-Use this mapping when connecting the `PeerQuest Learning Dashboard` UI to the live TUM `IN0007` backend:
+Use this mapping when connecting the frontend screens and `PeerQuest Learning Dashboard` UI to the live TUM `IN0007` backend:
 
-| Dashboard Area | Primary Endpoints | Fields to Render |
+| Screen / Dashboard Area | Primary Endpoints | Fields to Render |
 | --- | --- | --- |
-| `My Journey` (Course Map) | `GET /chapters`, `GET /learner/{learner_id}/progress` | `course`, `chapters` (`title`, `mission_brief`, `practical_example`, `difficulty`), `unlocked_chapters`, `completed_chapters` |
-| `AI Peer` (Escape Desk) | `POST /session/start`, `POST /session/pin`, `POST /session/verify`, `POST /session/pushback`, `POST /session/hint`, `POST /session/dream`, `GET /session/{session_id}` | `code_lines`, `conviction_pct`, `signals`, `peer_response`, `verifier_result`, `pushback_options`, `blueprint` |
+| Screen 1 (`My Journey` / Weeks & Profile) | `GET /learner/{learner_id}/roadmap` | `course`, `learner`, `weeks` (`week_number`, `title`, `locked`, `coming_soon`), `completion_pct` |
+| Screen 2 (`Missions` / Locked & Unlocked) | `GET /learner/{learner_id}/roadmap` | `weeks[0].missions` (`mission_number`, `title`, `status`, `locked`, `flaw_focus`, `mission_brief`) |
+| Screen 3 Left (`Lecture Material` + Notes) | `GET /chapters`, `POST /notes/upload`, `GET /notes/{learner_id}`, `DELETE /notes/{learner_id}/{note_id}` | `lecture_material` (`topic`, `summary`, `key_rule`, `worked_example`, `common_trap`) and S3 notes |
+| Screen 3 Right (`Mission Exercise` + AI Peer Chat) | `POST /session/start`, `POST /session/chat`, `POST /session/pin`, `POST /session/verify`, `POST /session/pushback`, `POST /session/hint`, `GET /session/{session_id}` | `code_lines`, `conviction_pct`, `signals`, `peer_response`, `verifier_result`, `pushback_options` |
+| Screen 5 (`AI Peer Flaw` by Dreamer) | `POST /session/dream`, `GET /learner/{learner_id}/roadmap` | `dreamer_flaw_choice` (`next_chapter_id`, `chosen_flaw_focus`, `reason`, `based_on_mistakes`) and `blueprint` |
 | `Challenge Arena` | `GET /chapters`, `POST /session/verify` | Chapter `presets` and custom counterexample `trace` / `actual_text` / `expected_text` |
-| `Progress` (Monitor) | `GET /learner/{learner_id}/progress` | `current_mastery`, `mastery_delta`, `active_blind_spots`, `pushback_outcomes`, `recent_dreams` |
-| `Achievements` & Reset | `GET /learner/{learner_id}/progress`, `POST /learner/{learner_id}/reset` | `completed_chapters`, resolved blind spots, one-click demo reset |
-| `Lecture Notes` | `POST /notes/upload`, `GET /notes/{learner_id}`, `DELETE /notes/{learner_id}/{note_id}` | Saved S3 note list, upload form, delete button |
+| `Progress` & `Achievements` / Reset | `GET /learner/{learner_id}/progress`, `POST /learner/{learner_id}/reset` | `current_mastery`, `mastery_delta`, `active_blind_spots`, `pushback_outcomes`, `recent_dreams`, one-click reset |
 
 ---
 
