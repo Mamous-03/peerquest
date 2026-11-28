@@ -7,10 +7,12 @@ This document defines the HTTP API contract between `/backend` (`FastAPI`) and `
 - **Base URL:** `http://localhost:8000`
 - **Swagger UI:** `http://localhost:8000/docs`
 - **OpenAPI JSON:** `http://localhost:8000/openapi.json`
-- **Allowed CORS Origins:** `http://localhost:3000`, `http://127.0.0.1:3000`
+- **Allowed CORS Origins:** `http://localhost:3000`, `http://127.0.0.1:3000` (plus optional comma-separated origins in `CORS_ORIGINS`)
 - **AWS Region:** `eu-central-1`
 - **Bedrock Primary Model:** `eu.amazon.nova-pro-v1:0`
 - **Bedrock Fast Model:** `eu.amazon.nova-lite-v1:0`
+- **DynamoDB Table:** `team11-peerquest-memory`
+- **S3 Bucket:** `team11-peerquest-notes`
 - **Start Server Command (Windows PowerShell from repo root):**
 
 ```powershell
@@ -63,7 +65,9 @@ Returns service health, AWS region, verified Nova model IDs, and active session 
   "s3_bucket": "team11-peerquest-notes",
   "bedrock_configured": true,
   "chapters_loaded": 3,
-  "active_sessions": 0
+  "active_sessions": 0,
+  "storage_mode": "dynamodb",
+  "s3_ready": true
 }
 ```
 
@@ -114,7 +118,9 @@ Returns all public chapter definitions (omits the answer-key `bug_line`) and bot
           "expected_to_break": false
         }
       ],
-      "total_hints": 3
+      "total_hints": 3,
+      "mission_brief": null,
+      "practical_example": null
     }
   ],
   "demo_profiles": [
@@ -154,7 +160,7 @@ Returns all public chapter definitions (omits the answer-key `bug_line`) and bot
 
 ### 3. `POST /session/start`
 
-Starts a Chapter 1 or Chapter 2 Escape Desk session.
+Starts a Chapter 1 or Chapter 2 Escape Desk session. Loads persisted `mastery` and `active_blind_spots` when stored, or falls back to `initial_mastery` for fresh learners.
 
 **Request Body:**
 
@@ -243,6 +249,7 @@ Drops a Red Pin on a 1-indexed line with a Concept Tool tag and student explanat
 - `demo_mode` (optional, default `false`): Set `true` to skip Bedrock calls and use fast deterministic responses.
 - Wrong line keeps `conviction_pct = 90` and increments `false_positives`.
 - Right line sets `pin_verified = true`, `step_stage = 3`, and lowers `conviction_pct` to `80`.
+- `diagnosis_quality` is `"sharp"` when `concept_tool` matches, a chapter diagnosis keyword appears, and `len(reason.strip()) >= 15`.
 
 **Response `200 OK`:**
 
@@ -521,7 +528,161 @@ Path routing:
 
 ### 9. `GET /session/{session_id}`
 
-Returns the current session state, chapter payload, learner summary, and full list of `StepLogEntry` audit records.
+Returns the current session state, chapter payload, learner summary, and full list of `StepLogEntry` audit records. Automatically reloads persisted sessions from DynamoDB after a server restart.
+
+---
+
+### 10. `GET /learner/{learner_id}/progress`
+
+Cross-session Performance Monitor returning persisted mastery levels, delta vs. `initial_mastery`, unlocked/completed chapters, active blind spots, session metrics, and recent Dreamer blueprints.
+
+**Response `200 OK`:**
+
+```json
+{
+  "learner": { "...": "LearnerProfileSummarySchema" },
+  "storage_mode": "dynamodb",
+  "current_mastery": {
+    "Binary Search Boundaries": 82,
+    "Insertion Sort Edge Cases": 48,
+    "Loop Invariant Discipline": 46,
+    "Loop Termination Proofs": 66,
+    "Pushback Resistance": 90
+  },
+  "initial_mastery": {
+    "Binary Search Boundaries": 54,
+    "Insertion Sort Edge Cases": 48,
+    "Loop Invariant Discipline": 46,
+    "Loop Termination Proofs": 42,
+    "Pushback Resistance": 58
+  },
+  "mastery_delta": {
+    "Binary Search Boundaries": 28,
+    "Insertion Sort Edge Cases": 0,
+    "Loop Invariant Discipline": 0,
+    "Loop Termination Proofs": 24,
+    "Pushback Resistance": 32
+  },
+  "unlocked_chapters": [
+    "chapter_1_binary_search",
+    "chapter_2a_insertion_sort"
+  ],
+  "completed_chapters": [
+    "chapter_1_binary_search"
+  ],
+  "active_blind_spots": [],
+  "sessions_completed": 1,
+  "total_false_positives": 0,
+  "total_hints_used": 1,
+  "pushback_outcomes": {
+    "hold_firm": 1,
+    "fold_to_peer": 0,
+    "surface_guess": 0
+  },
+  "recent_dreams": [
+    {
+      "dream_id": "dream-a1b2c3d4e5",
+      "timestamp_utc": "2026-11-28T13:10:00.123456Z",
+      "session_id": "sess-a1b2c3d4e5",
+      "learner_id": "student_a",
+      "chapter_id": "chapter_1_binary_search",
+      "chapter_slug": "binary_search_vault",
+      "raw_log_count": 8,
+      "pruned_log_count": 2,
+      "retained_log_count": 6,
+      "ai_source": "bedrock",
+      "model_id": "eu.amazon.nova-pro-v1:0",
+      "blueprint": { "...": "DreamBlueprintSchema" }
+    }
+  ],
+  "updated_at_utc": "2026-11-28T13:10:00Z"
+}
+```
+
+---
+
+### 11. `POST /learner/{learner_id}/reset`
+
+One-click demo reset restoring `student_a` or `student_b` to clean initial mastery, clearing active blind spots, deleting stored Dreamer blueprints, and removing cached sessions.
+
+**Response `200 OK`:**
+
+```json
+{
+  "learner_id": "student_a",
+  "reset_applied": true,
+  "storage_mode": "dynamodb",
+  "cleared_dreams": 1,
+  "cleared_sessions": 1,
+  "current_mastery": {
+    "Binary Search Boundaries": 54,
+    "Insertion Sort Edge Cases": 48,
+    "Loop Invariant Discipline": 46,
+    "Loop Termination Proofs": 42,
+    "Pushback Resistance": 58
+  },
+  "unlocked_chapters": [
+    "chapter_1_binary_search"
+  ],
+  "completed_chapters": [],
+  "active_blind_spots": [],
+  "updated_at_utc": "2026-11-28T13:15:00Z"
+}
+```
+
+---
+
+### 12. `POST /notes/upload`
+
+Stores pasted GAD lecture notes for a learner in S3 (`team11-peerquest-notes`) under `notes/<learner_id>/<note_id>.json`, with automatic memory fallback when S3 is unavailable.
+
+**Request Body:**
+
+```json
+{
+  "learner_id": "student_a",
+  "title": "Binary Search Loop Invariant Notes",
+  "topic": "Binary Search",
+  "content": "Closed interval [left, right] requires while left <= right so single-element intervals run."
+}
+```
+
+**Response `200 OK`:**
+
+```json
+{
+  "note_id": "note-20261128T132000-a1b2c3",
+  "learner_id": "student_a",
+  "title": "Binary Search Loop Invariant Notes",
+  "topic": "Binary Search",
+  "content": "Closed interval [left, right] requires while left <= right so single-element intervals run.",
+  "char_count": 94,
+  "s3_bucket": "team11-peerquest-notes",
+  "s3_key": "notes/student_a/note-20261128T132000-a1b2c3.json",
+  "storage_backend": "s3",
+  "created_at_utc": "2026-11-28T13:20:00Z"
+}
+```
+
+---
+
+### 13. `GET /notes/{learner_id}`
+
+Lists saved GAD lecture notes newest-first for a learner from S3 (`team11-peerquest-notes`) or in-memory fallback.
+
+**Response `200 OK`:**
+
+```json
+{
+  "learner_id": "student_a",
+  "storage_backend": "s3",
+  "s3_bucket": "team11-peerquest-notes",
+  "total_notes": 1,
+  "notes": [
+    { "...": "NoteUploadResponse" }
+  ]
+}
+```
 
 ---
 

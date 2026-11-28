@@ -193,6 +193,8 @@ class PublicChapterSchema(BaseModel):
     quick_reasons: dict[str, str]
     presets: list[PresetCaseSchema]
     total_hints: int
+    mission_brief: Optional[str] = None
+    practical_example: Optional[str] = None
 
 
 class LearnerProfileSummarySchema(BaseModel):
@@ -279,6 +281,8 @@ class HealthResponse(BaseModel):
     bedrock_configured: bool
     chapters_loaded: int
     active_sessions: int
+    storage_mode: Literal["dynamodb", "memory"] = "memory"
+    s3_ready: bool = False
 
 
 class ChaptersResponse(BaseModel):
@@ -454,3 +458,105 @@ class SessionDetailResponse(BaseModel):
     chapter: PublicChapterSchema
     learner: LearnerProfileSummarySchema
     step_logs: list[StepLogEntry]
+
+
+# ---------------------------------------------------------------------------
+# Milestone 3 Persistence, Performance Monitor, Reset & Notes Schemas
+# ---------------------------------------------------------------------------
+
+
+class DreamHistoryItemSchema(BaseModel):
+    """Persisted Dreamer blueprint and metadata entry."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    dream_id: str = Field(min_length=1, max_length=80)
+    timestamp_utc: str = Field(min_length=10, max_length=64)
+    session_id: str = Field(min_length=1, max_length=64)
+    learner_id: str = Field(min_length=1, max_length=64)
+    chapter_id: str = Field(min_length=1, max_length=64)
+    chapter_slug: str = Field(min_length=1, max_length=64)
+    raw_log_count: int = Field(ge=0)
+    pruned_log_count: int = Field(ge=0)
+    retained_log_count: int = Field(ge=0)
+    ai_source: Literal["bedrock", "demo_fallback"]
+    model_id: str = Field(min_length=1, max_length=120)
+    blueprint: DreamBlueprintSchema
+
+
+class LearnerProgressResponse(BaseModel):
+    """Cross-session learner Performance Monitor payload."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    learner: LearnerProfileSummarySchema
+    storage_mode: Literal["dynamodb", "memory"]
+    current_mastery: dict[str, int]
+    initial_mastery: dict[str, int]
+    mastery_delta: dict[str, int]
+    unlocked_chapters: list[str]
+    completed_chapters: list[str]
+    active_blind_spots: list[str]
+    sessions_completed: int = Field(ge=0)
+    total_false_positives: int = Field(ge=0)
+    total_hints_used: int = Field(ge=0)
+    pushback_outcomes: dict[str, int]
+    recent_dreams: list[DreamHistoryItemSchema]
+    updated_at_utc: str = Field(min_length=10, max_length=64)
+
+
+class ResetLearnerResponse(BaseModel):
+    """One-click demo reset response restoring initial learner profile."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    learner_id: str = Field(min_length=1, max_length=64)
+    reset_applied: bool
+    storage_mode: Literal["dynamodb", "memory"]
+    cleared_dreams: int = Field(ge=0)
+    cleared_sessions: int = Field(ge=0)
+    current_mastery: dict[str, int]
+    unlocked_chapters: list[str]
+    completed_chapters: list[str]
+    active_blind_spots: list[str]
+    updated_at_utc: str = Field(min_length=10, max_length=64)
+
+
+class NoteUploadRequest(BaseModel):
+    """Request to store a pasted GAD lecture note in S3."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    learner_id: str = Field(default="student_a", min_length=1, max_length=64)
+    title: str = Field(min_length=2, max_length=160)
+    topic: Optional[str] = Field(default=None, max_length=80)
+    content: str = Field(min_length=5, max_length=20000)
+
+
+class NoteUploadResponse(BaseModel):
+    """Metadata and body for a stored GAD lecture note."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    note_id: str = Field(min_length=1, max_length=80)
+    learner_id: str = Field(min_length=1, max_length=64)
+    title: str = Field(min_length=2, max_length=160)
+    topic: Optional[str] = Field(default=None, max_length=80)
+    content: str = Field(min_length=5, max_length=20000)
+    char_count: int = Field(ge=1)
+    s3_bucket: str = Field(min_length=1, max_length=120)
+    s3_key: str = Field(min_length=1, max_length=240)
+    storage_backend: Literal["s3", "memory"]
+    created_at_utc: str = Field(min_length=10, max_length=64)
+
+
+class NotesListResponse(BaseModel):
+    """List of saved GAD lecture notes for a learner."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    learner_id: str = Field(min_length=1, max_length=64)
+    storage_backend: Literal["s3", "memory"]
+    s3_bucket: str = Field(min_length=1, max_length=120)
+    total_notes: int = Field(ge=0)
+    notes: list[NoteUploadResponse]

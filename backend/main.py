@@ -4,10 +4,12 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
 import logging
+import os
 from pathlib import Path
 from typing import Any, Optional
 import uuid
 
+from dotenv import dotenv_values
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -15,6 +17,7 @@ from backend.bedrock_client import PeerQuestBedrockClient
 from backend.schemas import (
     BlindSpotSchema,
     ChaptersResponse,
+    DreamHistoryItemSchema,
     DreamRequest,
     DreamResponse,
     HealthResponse,
@@ -22,6 +25,10 @@ from backend.schemas import (
     HintResponse,
     HintStepSchema,
     LearnerProfileSummarySchema,
+    LearnerProgressResponse,
+    NoteUploadRequest,
+    NoteUploadResponse,
+    NotesListResponse,
     PeerResponseSchema,
     PinRequest,
     PinResponse,
@@ -31,6 +38,7 @@ from backend.schemas import (
     PushbackOptionSchema,
     PushbackRequest,
     PushbackResponse,
+    ResetLearnerResponse,
     SessionDetailResponse,
     SessionStateSchema,
     SignalItemSchema,
@@ -41,6 +49,7 @@ from backend.schemas import (
     VerifyResponse,
     WeaknessSignalsSchema,
 )
+from backend.storage import ENV_PATH, PeerQuestStore, utc_now_iso
 from backend.verifier import can_peer_concede, verify_counterexample
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -61,6 +70,7 @@ class SessionRecord:
     last_breaking_target: Optional[int] = None
     step_logs: list[StepLogEntry] = field(default_factory=list)
     seeded_logs: list[dict[str, Any]] = field(default_factory=list)
+    dream_completed: bool = False
 
 
 def _load_quest_pack(path: Path) -> dict[str, Any]:
@@ -95,7 +105,23 @@ def _load_quest_pack(path: Path) -> dict[str, Any]:
 
 QUEST_PACK = _load_quest_pack(CONTENT_PATH)
 BEDROCK_CLIENT = PeerQuestBedrockClient()
+STORE = PeerQuestStore()
 SESSIONS: dict[str, SessionRecord] = {}
+
+
+def _build_cors_origins() -> list[str]:
+    """Build allowed CORS origins from local defaults and optional CORS_ORIGINS."""
+    origins = ["http://localhost:3000", "http://127.0.0.1:3000"]
+    raw_candidates: list[str] = [os.environ.get("CORS_ORIGINS", "")]
+    if ENV_PATH.exists():
+        env_vals = dotenv_values(ENV_PATH)
+        raw_candidates.append(env_vals.get("CORS_ORIGINS") or "")
+    for raw in raw_candidates:
+        for part in raw.split(","):
+            origin = part.strip()
+            if origin and origin not in origins:
+                origins.append(origin)
+    return origins
 
 
 def _to_public_chapter(chapter: dict[str, Any]) -> PublicChapterSchema:
@@ -119,6 +145,8 @@ def _to_public_chapter(chapter: dict[str, Any]) -> PublicChapterSchema:
         quick_reasons=dict(chapter["quick_reasons"]),
         presets=[PresetCaseSchema(**item) for item in chapter["presets"]],
         total_hints=len(chapter["hint_ladder"]),
+        mission_brief=chapter.get("mission_brief"),
+        practical_example=chapter.get("practical_example"),
     )
 
 
@@ -156,14 +184,63 @@ def _resolve_profile(learner_id: str) -> dict[str, Any]:
     return profile
 
 
+def _persist_session(record: SessionRecord) -> None:
+    """Persist session snapshot through PeerQuestStore."""
+    STORE.save_session(
+        {
+            "session_id": record.state.session_id,
+            "learner_id": record.learner_id,
+            "chapter_id": record.chapter_id,
+            "state": record.state.model_dump(),
+            "last_breaking_array": record.last_breaking_array,
+            "last_breaking_target": record.last_breaking_target,
+            "seeded_logs": list(record.seeded_logs),
+            "dream_completed": record.dream_completed,
+            "updated_at_utc": utc_now_iso(),
+        }
+    )
+
+
+def _get_or_init_learner_profile(
+    profile: dict[str, Any], persist_if_missing: bool = False
+) -> dict[str, Any]:
+    """Load persisted learner profile or build default values from QUEST_PACK."""
+    learner_id = profile["learner_id"]
+    stored = STORE.get_learner_profile(learner_id)
+    if stored is not None:
+        return stored
+    fresh = PeerQuestStore.default_learner_profile(
+        learner_id, dict(profile["initial_mastery"])
+    )
+    if persist_if_missing:
+        return STORE.save_learner_profile(fresh)
+    return fresh
+
+
 def _get_session_record(session_id: str) -> SessionRecord:
-    """Fetch an active session or raise HTTP 404."""
+    """Fetch an active session from cache or persisted store, or raise HTTP 404."""
     record = SESSIONS.get(session_id)
-    if record is None:
+    if record is not None:
+        return record
+
+    stored = STORE.load_session(session_id)
+    if stored is None:
         raise HTTPException(
             status_code=404,
             detail=f"Session '{session_id}' was not found. Start one with POST /session/start.",
         )
+
+    record = SessionRecord(
+        state=SessionStateSchema.model_validate(stored["state"]),
+        chapter_id=stored["chapter_id"],
+        learner_id=stored["learner_id"],
+        last_breaking_array=stored.get("last_breaking_array"),
+        last_breaking_target=stored.get("last_breaking_target"),
+        step_logs=STORE.load_step_logs(session_id),
+        seeded_logs=list(stored.get("seeded_logs", [])),
+        dream_completed=bool(stored.get("dream_completed", False)),
+    )
+    SESSIONS[session_id] = record
     return record
 
 
@@ -174,7 +251,7 @@ def _append_step_log(
     guardrail_enforced: bool,
     details: Optional[dict[str, Any]] = None,
 ) -> StepLogEntry:
-    """Record a validated StepLogEntry and emit structured JSON telemetry."""
+    """Record a validated StepLogEntry, persist it, and emit structured JSON telemetry."""
     entry = StepLogEntry(
         log_id=f"log-{len(record.step_logs) + 1:03d}",
         timestamp_utc=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
@@ -187,6 +264,7 @@ def _append_step_log(
         details=details or {},
     )
     record.step_logs.append(entry)
+    STORE.append_step_log(entry)
     logger.info(entry.model_dump_json())
     return entry
 
@@ -218,7 +296,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origins=_build_cors_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -227,18 +305,20 @@ app.add_middleware(
 
 @app.get("/health", response_model=HealthResponse, tags=["System"])
 def health_check() -> HealthResponse:
-    """Return service status, region, verified Nova models, and team11 storage names."""
+    """Return service status, region, verified Nova models, and team11 storage status."""
     return HealthResponse(
         status="ok",
         service="peerquest-backend",
         region=BEDROCK_CLIENT.region,
         primary_model=BEDROCK_CLIENT.primary_model_id,
         fast_model=BEDROCK_CLIENT.fast_model_id,
-        dynamodb_table=BEDROCK_CLIENT.dynamodb_table,
-        s3_bucket=BEDROCK_CLIENT.s3_bucket,
+        dynamodb_table=STORE.dynamodb_table,
+        s3_bucket=STORE.s3_bucket,
         bedrock_configured=BEDROCK_CLIENT.configured,
         chapters_loaded=len(QUEST_PACK["chapters"]),
         active_sessions=len(SESSIONS),
+        storage_mode=STORE.storage_mode,
+        s3_ready=STORE.s3_ready,
     )
 
 
@@ -258,6 +338,7 @@ def start_session(req: StartSessionRequest) -> StartSessionResponse:
     """Start a Chapter 1 or Chapter 2 Escape Desk session for a learner profile."""
     profile = _resolve_profile(req.learner_id)
     chapter = _resolve_chapter(req.chapter_id)
+    learner_profile = _get_or_init_learner_profile(profile, persist_if_missing=True)
     session_id = f"sess-{uuid.uuid4().hex[:10]}"
 
     state = SessionStateSchema(
@@ -277,8 +358,13 @@ def start_session(req: StartSessionRequest) -> StartSessionResponse:
         room_unlocked=False,
         flaw_resolved=False,
         hints_revealed=0,
-        blind_spots=[],
-        mastery=dict(profile["initial_mastery"]),
+        blind_spots=list(learner_profile.get("active_blind_spots", [])),
+        mastery={
+            k: int(v)
+            for k, v in (
+                learner_profile.get("mastery") or profile["initial_mastery"]
+            ).items()
+        },
         signals=_initial_signals(),
         code_lines=list(chapter["code_lines"]),
     )
@@ -290,6 +376,7 @@ def start_session(req: StartSessionRequest) -> StartSessionResponse:
         seeded_logs=list(profile.get("seeded_noisy_logs", [])),
     )
     SESSIONS[session_id] = record
+    _persist_session(record)
 
     step_log = _append_step_log(
         record,
@@ -383,6 +470,13 @@ def submit_pin(req: PinRequest) -> PinResponse:
             guardrail_enforced=True,
             details={"line_number": req.line_number, "false_positives": state.false_positives},
         )
+        _persist_session(record)
+        profile_raw = QUEST_PACK["profiles_by_id"][record.learner_id]
+        learner_profile = _get_or_init_learner_profile(profile_raw, persist_if_missing=True)
+        learner_profile["total_false_positives"] = (
+            int(learner_profile.get("total_false_positives", 0)) + 1
+        )
+        STORE.save_learner_profile(learner_profile)
     else:
         state.pin_verified = True
         state.step_stage = max(state.step_stage, 3)
@@ -397,7 +491,7 @@ def submit_pin(req: PinRequest) -> PinResponse:
         )
         diagnosis_quality = (
             "sharp"
-            if concept_tool_matched and len(reason_clean) >= 30 and keyword_hit
+            if concept_tool_matched and len(reason_clean) >= 15 and keyword_hit
             else "vague"
         )
 
@@ -443,6 +537,7 @@ def submit_pin(req: PinRequest) -> PinResponse:
                 "concept_tool_matched": concept_tool_matched,
             },
         )
+        _persist_session(record)
 
     return PinResponse(
         session=state,
@@ -494,6 +589,7 @@ def run_verifier(req: VerifyRequest) -> VerifyResponse:
             guardrail_enforced=True,
             details={"array": req.array, "target": req.target},
         )
+        _persist_session(record)
         return VerifyResponse(
             session=state,
             verifier_result=verifier_result,
@@ -526,6 +622,7 @@ def run_verifier(req: VerifyRequest) -> VerifyResponse:
             guardrail_enforced=True,
             details={"actual": verifier_result.actual_text},
         )
+        _persist_session(record)
         return VerifyResponse(
             session=state,
             verifier_result=verifier_result,
@@ -577,6 +674,7 @@ def run_verifier(req: VerifyRequest) -> VerifyResponse:
                 "expected": verifier_result.expected_text,
             },
         )
+        _persist_session(record)
         return VerifyResponse(
             session=state,
             verifier_result=verifier_result,
@@ -633,6 +731,7 @@ def run_verifier(req: VerifyRequest) -> VerifyResponse:
             "expected": verifier_result.expected_text,
         },
     )
+    _persist_session(record)
     return VerifyResponse(
         session=state,
         verifier_result=verifier_result,
@@ -786,6 +885,23 @@ def resolve_pushback(req: PushbackRequest) -> PushbackResponse:
             details={"blind_spot": "weak_termination_proof", "room_unlocked": False},
         )
 
+    _persist_session(record)
+    profile_raw = QUEST_PACK["profiles_by_id"][record.learner_id]
+    learner_profile = _get_or_init_learner_profile(profile_raw, persist_if_missing=True)
+    learner_profile["mastery"] = dict(state.mastery)
+    learner_profile["active_blind_spots"] = list(state.blind_spots)
+    outcomes = dict(learner_profile.get("pushback_outcomes") or {})
+    for outcome_key in ("hold_firm", "fold_to_peer", "surface_guess"):
+        outcomes.setdefault(outcome_key, 0)
+    outcomes[req.action] = int(outcomes.get(req.action, 0)) + 1
+    learner_profile["pushback_outcomes"] = outcomes
+    if req.action == "hold_firm" and state.flaw_resolved:
+        completed = list(learner_profile.get("completed_chapters", []))
+        if record.chapter_id not in completed:
+            completed.append(record.chapter_id)
+        learner_profile["completed_chapters"] = completed
+    STORE.save_learner_profile(learner_profile)
+
     return PushbackResponse(
         session=state,
         action=req.action,
@@ -808,6 +924,7 @@ def reveal_next_hint(req: HintRequest) -> HintResponse:
     chapter = QUEST_PACK["chapters_by_id"][record.chapter_id]
 
     hints = [HintStepSchema(**item) for item in chapter["hint_ladder"]]
+    prev_hints = state.hints_revealed
     if state.hints_revealed < len(hints):
         state.hints_revealed += 1
 
@@ -822,6 +939,14 @@ def reveal_next_hint(req: HintRequest) -> HintResponse:
         guardrail_enforced=False,
         details={"hint_step": current_hint.step, "hint_kind": current_hint.kind},
     )
+    _persist_session(record)
+    if state.hints_revealed > prev_hints:
+        profile_raw = QUEST_PACK["profiles_by_id"][record.learner_id]
+        learner_profile = _get_or_init_learner_profile(profile_raw, persist_if_missing=True)
+        learner_profile["total_hints_used"] = (
+            int(learner_profile.get("total_hints_used", 0)) + 1
+        )
+        STORE.save_learner_profile(learner_profile)
 
     return HintResponse(
         session=state,
@@ -952,6 +1077,59 @@ def run_dream_consolidation(req: DreamRequest) -> DreamResponse:
         },
     )
 
+    if outcome_branch == "path_a_mastery":
+        state.blind_spots = [
+            spot
+            for spot in state.blind_spots
+            if spot not in ("sycophancy", "weak_termination_proof")
+        ]
+    elif outcome_branch == "path_b_sycophancy":
+        if "sycophancy" not in state.blind_spots:
+            state.blind_spots.append("sycophancy")
+    else:
+        if "weak_termination_proof" not in state.blind_spots:
+            state.blind_spots.append("weak_termination_proof")
+
+    learner_profile = _get_or_init_learner_profile(profile, persist_if_missing=True)
+    learner_profile["mastery"] = dict(state.mastery)
+    learner_profile["active_blind_spots"] = list(state.blind_spots)
+    unlocked = list(
+        learner_profile.get("unlocked_chapters") or ["chapter_1_binary_search"]
+    )
+    if blueprint.unlocked_chapter_id not in unlocked:
+        unlocked.append(blueprint.unlocked_chapter_id)
+    learner_profile["unlocked_chapters"] = unlocked
+
+    completed = list(learner_profile.get("completed_chapters", []))
+    if state.flaw_resolved and record.chapter_id not in completed:
+        completed.append(record.chapter_id)
+    learner_profile["completed_chapters"] = completed
+
+    if not record.dream_completed:
+        learner_profile["sessions_completed"] = (
+            int(learner_profile.get("sessions_completed", 0)) + 1
+        )
+        record.dream_completed = True
+
+    STORE.save_learner_profile(learner_profile)
+    STORE.save_dream_history(
+        DreamHistoryItemSchema(
+            dream_id=f"dream-{uuid.uuid4().hex[:10]}",
+            timestamp_utc=utc_now_iso(include_microseconds=True),
+            session_id=state.session_id,
+            learner_id=record.learner_id,
+            chapter_id=record.chapter_id,
+            chapter_slug=state.chapter_slug,
+            raw_log_count=raw_log_count,
+            pruned_log_count=pruned_log_count,
+            retained_log_count=retained_log_count,
+            ai_source=ai_source,  # type: ignore[arg-type]
+            model_id=model_id,
+            blueprint=blueprint,
+        )
+    )
+    _persist_session(record)
+
     return DreamResponse(
         session=state,
         raw_log_count=raw_log_count,
@@ -962,4 +1140,130 @@ def run_dream_consolidation(req: DreamRequest) -> DreamResponse:
         ai_source=ai_source,  # type: ignore[arg-type]
         model_id=model_id,
         step_log=step_log,
+    )
+
+
+@app.get(
+    "/learner/{learner_id}/progress",
+    response_model=LearnerProgressResponse,
+    tags=["Learner"],
+)
+def get_learner_progress(learner_id: str) -> LearnerProgressResponse:
+    """Return cross-session Performance Monitor metrics, mastery delta, and Dreamer history."""
+    profile = _resolve_profile(learner_id)
+    learner_profile = _get_or_init_learner_profile(profile, persist_if_missing=False)
+    initial_mastery = {k: int(v) for k, v in profile["initial_mastery"].items()}
+    current_mastery = {
+        k: int(v)
+        for k, v in (learner_profile.get("mastery") or initial_mastery).items()
+    }
+    mastery_delta = {
+        skill: current_mastery.get(skill, initial_val) - initial_val
+        for skill, initial_val in initial_mastery.items()
+    }
+    outcomes = {
+        str(k): int(v)
+        for k, v in (
+            learner_profile.get("pushback_outcomes")
+            or {"hold_firm": 0, "fold_to_peer": 0, "surface_guess": 0}
+        ).items()
+    }
+    recent_dreams = STORE.list_dream_history(profile["learner_id"], limit=10)
+
+    return LearnerProgressResponse(
+        learner=_to_profile_summary(profile),
+        storage_mode=STORE.storage_mode,
+        current_mastery=current_mastery,
+        initial_mastery=initial_mastery,
+        mastery_delta=mastery_delta,
+        unlocked_chapters=list(
+            learner_profile.get("unlocked_chapters") or ["chapter_1_binary_search"]
+        ),
+        completed_chapters=list(learner_profile.get("completed_chapters") or []),
+        active_blind_spots=list(learner_profile.get("active_blind_spots") or []),
+        sessions_completed=int(learner_profile.get("sessions_completed", 0)),
+        total_false_positives=int(learner_profile.get("total_false_positives", 0)),
+        total_hints_used=int(learner_profile.get("total_hints_used", 0)),
+        pushback_outcomes=outcomes,
+        recent_dreams=recent_dreams,
+        updated_at_utc=str(learner_profile.get("updated_at_utc") or utc_now_iso()),
+    )
+
+
+@app.post(
+    "/learner/{learner_id}/reset",
+    response_model=ResetLearnerResponse,
+    tags=["Learner"],
+)
+def reset_learner_progress(learner_id: str) -> ResetLearnerResponse:
+    """Restore a demo learner back to clean initial mastery, chapters, and empty Dream history."""
+    profile = _resolve_profile(learner_id)
+    canonical_id = profile["learner_id"]
+
+    cached_ids = [
+        sid for sid, rec in SESSIONS.items() if rec.learner_id == canonical_id
+    ]
+    for sid in cached_ids:
+        SESSIONS.pop(sid, None)
+
+    fresh_profile, cleared_dreams, cleared_mem = STORE.reset_learner_profile(
+        canonical_id, dict(profile["initial_mastery"])
+    )
+    cleared_sessions = max(len(cached_ids), cleared_mem)
+
+    return ResetLearnerResponse(
+        learner_id=canonical_id,
+        reset_applied=True,
+        storage_mode=STORE.storage_mode,
+        cleared_dreams=cleared_dreams,
+        cleared_sessions=cleared_sessions,
+        current_mastery={k: int(v) for k, v in fresh_profile["mastery"].items()},
+        unlocked_chapters=list(fresh_profile["unlocked_chapters"]),
+        completed_chapters=list(fresh_profile["completed_chapters"]),
+        active_blind_spots=list(fresh_profile["active_blind_spots"]),
+        updated_at_utc=str(fresh_profile["updated_at_utc"]),
+    )
+
+
+@app.post("/notes/upload", response_model=NoteUploadResponse, tags=["Notes"])
+def upload_lecture_note(req: NoteUploadRequest) -> NoteUploadResponse:
+    """Upload a pasted GAD lecture note to S3 (or in-memory fallback)."""
+    profile = _resolve_profile(req.learner_id)
+    clean_title = req.title.strip()
+    clean_content = req.content.strip()
+    clean_topic = req.topic.strip() if req.topic else None
+    if clean_topic == "":
+        clean_topic = None
+
+    if len(clean_title) < 2:
+        raise HTTPException(
+            status_code=422,
+            detail="title must contain at least 2 non-whitespace characters.",
+        )
+    if len(clean_content) < 5:
+        raise HTTPException(
+            status_code=422,
+            detail="content must contain at least 5 non-whitespace characters.",
+        )
+
+    return STORE.save_lecture_note(
+        learner_id=profile["learner_id"],
+        title=clean_title,
+        content=clean_content,
+        topic=clean_topic,
+    )
+
+
+@app.get("/notes/{learner_id}", response_model=NotesListResponse, tags=["Notes"])
+def list_learner_notes(learner_id: str) -> NotesListResponse:
+    """List saved GAD lecture notes for a learner from S3 (or in-memory fallback)."""
+    profile = _resolve_profile(learner_id)
+    canonical_id = profile["learner_id"]
+    notes = STORE.list_lecture_notes(canonical_id)
+    return NotesListResponse(
+        learner_id=canonical_id,
+        storage_backend="s3" if STORE.s3_ready else "memory",
+        s3_bucket=STORE.s3_bucket,
+        total_notes=len(notes),
+        notes=notes,
     )
