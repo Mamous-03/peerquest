@@ -204,6 +204,317 @@ def run_bst_locate(
     return result, trace, steps, False
 
 
+def run_min_heap_sift_down(
+    arr: list[int],
+    compare_smallest: bool = True,
+    step_budget: int = INSERTION_SORT_STEP_BUDGET,
+) -> tuple[list[int], list[str], int, bool]:
+    """Execute 0-indexed min-heap siftDown(0) with buggy (arr[right] < arr[i]) or reference rule."""
+    values = list(arr)
+    n = len(values)
+    i = 0
+    steps = 0
+    trace: list[str] = []
+
+    while True:
+        steps += 1
+        if steps > step_budget:
+            trace.append(f"BUDGET_EXCEEDED after {step_budget} steps at i={i}")
+            return values, trace, steps, True
+
+        left = 2 * i + 1
+        right = 2 * i + 2
+        if left >= n:
+            trace.append(f"LEAF index={i}, val={values[i]} -> {_format_output(values)}")
+            break
+
+        smallest = i
+        if values[left] < values[smallest]:
+            smallest = left
+
+        if compare_smallest:
+            if right < n and values[right] < values[smallest]:
+                smallest = right
+        else:
+            if right < n and values[right] < values[i]:
+                smallest = right
+
+        trace.append(
+            f"step={steps}: i={i}({values[i]}), L={left}({values[left]}), "
+            f"R={right}({values[right] if right < n else 'none'}) -> pick idx {smallest}({values[smallest]})"
+        )
+        if smallest == i:
+            trace.append(f"HEAP_OK at i={i} -> {_format_output(values)}")
+            break
+
+        values[i], values[smallest] = values[smallest], values[i]
+        i = smallest
+
+    return values, trace, steps, False
+
+
+def run_hash_linear_probing(
+    arr: list[int],
+    target: int,
+    skip_tombstones: bool = True,
+    step_budget: int = BINARY_SEARCH_STEP_BUDGET,
+) -> tuple[int, list[str], int, bool]:
+    """Execute open-addressing find(k) where -1=empty and -2=deleted tombstone."""
+    m = len(arr)
+    idx = target % m
+    steps = 0
+    trace: list[str] = []
+
+    for _ in range(m):
+        steps += 1
+        if steps > step_budget:
+            trace.append(f"BUDGET_EXCEEDED after {step_budget} steps at idx={idx}")
+            return -1, trace, steps, True
+
+        slot = arr[idx]
+        trace.append(f"probe={steps}: slot={idx}, val={slot}, target={target}")
+        if slot == target:
+            trace.append(f"FOUND key {target} at slot {idx}")
+            return idx, trace, steps, False
+        if slot == -1:
+            trace.append(f"EMPTY slot -1 at {idx} -> return -1")
+            return -1, trace, steps, False
+        if slot == -2 and not skip_tombstones:
+            trace.append(f"STOPPED EARLY at deleted tombstone -2 (slot {idx}) -> return -1")
+            return -1, trace, steps, False
+        idx = (idx + 1) % m
+
+    trace.append("TABLE_SCANNED -> return -1")
+    return -1, trace, steps, False
+
+
+def run_min_heap_sift_up(
+    arr: list[int],
+    check_root: bool = True,
+    step_budget: int = INSERTION_SORT_STEP_BUDGET,
+) -> tuple[list[int], list[str], int, bool]:
+    """Execute 0-indexed min-heap siftUp from last element with buggy (i > 1) or reference (i > 0)."""
+    values = list(arr)
+    i = len(values) - 1
+    steps = 0
+    trace: list[str] = []
+
+    while i > 0 if check_root else i > 1:
+        steps += 1
+        if steps > step_budget:
+            trace.append(f"BUDGET_EXCEEDED after {step_budget} steps at i={i}")
+            return values, trace, steps, True
+
+        parent = (i - 1) // 2
+        trace.append(
+            f"step={steps}: i={i}({values[i]}), parent={parent}({values[parent]})"
+        )
+        if values[i] >= values[parent]:
+            trace.append(f"HEAP_OK at i={i} -> {_format_output(values)}")
+            break
+
+        values[i], values[parent] = values[parent], values[i]
+        i = parent
+
+    if not trace:
+        trace.append(f"STOPPED at i={i} -> {_format_output(values)}")
+    else:
+        trace.append(f"DONE at i={i} -> {_format_output(values)}")
+    return values, trace, steps, False
+
+
+def run_min_heap_leaf_bound(
+    arr: list[int],
+    include_last_leaf: bool = True,
+    step_budget: int = INSERTION_SORT_STEP_BUDGET,
+) -> tuple[list[int], list[str], int, bool]:
+    """Execute 0-indexed min-heap siftDown(0) with buggy (left >= n - 1) or reference (left >= n)."""
+    values = list(arr)
+    n = len(values)
+    i = 0
+    steps = 0
+    trace: list[str] = []
+
+    while True:
+        steps += 1
+        if steps > step_budget:
+            trace.append(f"BUDGET_EXCEEDED after {step_budget} steps at i={i}")
+            return values, trace, steps, True
+
+        left = 2 * i + 1
+        right = 2 * i + 2
+        stop_cond = left >= n if include_last_leaf else left >= n - 1
+        if stop_cond:
+            trace.append(f"STOP at i={i}, left={left}, n={n} -> {_format_output(values)}")
+            break
+
+        smallest = left if values[left] < values[i] else i
+        if right < n and values[right] < values[smallest]:
+            smallest = right
+
+        trace.append(
+            f"step={steps}: i={i}({values[i]}), L={left}({values[left]}), "
+            f"R={right}({values[right] if right < n else 'none'}) -> pick idx {smallest}({values[smallest]})"
+        )
+        if smallest == i:
+            trace.append(f"HEAP_OK at i={i} -> {_format_output(values)}")
+            break
+
+        values[i], values[smallest] = values[smallest], values[i]
+        i = smallest
+
+    return values, trace, steps, False
+
+
+def run_bst_locate_leaf(
+    arr: list[int],
+    target: int,
+    inclusive_leaf: bool = True,
+    step_budget: int = BINARY_SEARCH_STEP_BUDGET,
+) -> tuple[int, list[str], int, bool]:
+    """Execute external BST locate(k) with buggy (leaf > target) or reference (leaf >= target)."""
+    left = 0
+    right = len(arr) - 1
+    trace: list[str] = []
+    steps = 0
+
+    while left < right:
+        steps += 1
+        if steps > step_budget:
+            trace.append(f"BUDGET_EXCEEDED after {step_budget} steps at L={left}, R={right}")
+            return -1, trace, steps, True
+
+        mid = (left + right) // 2
+        splitter_key = arr[mid]
+        trace.append(
+            f"step={steps}: range=[{left}..{right}], splitter={splitter_key}, target={target}"
+        )
+        if splitter_key >= target:
+            right = mid
+        else:
+            left = mid + 1
+
+    leaf = arr[left]
+    matched = (leaf >= target) if inclusive_leaf else (leaf > target)
+    result = leaf if matched else -1
+    trace.append(
+        f"LEAF index={left}, key={leaf} ({'>=' if inclusive_leaf else '>'} {target}) -> "
+        f"locate({target})={result if result != -1 else 'infinity (-1)'}"
+    )
+    return result, trace, steps, False
+
+
+def run_bst_locate_split(
+    arr: list[int],
+    target: int,
+    keep_mid: bool = True,
+    step_budget: int = BINARY_SEARCH_STEP_BUDGET,
+) -> tuple[int, list[str], int, bool]:
+    """Execute external BST locate(k) with buggy (right = mid - 1) or reference (right = mid)."""
+    left = 0
+    right = len(arr) - 1
+    trace: list[str] = []
+    steps = 0
+
+    while left < right:
+        steps += 1
+        if steps > step_budget:
+            trace.append(f"BUDGET_EXCEEDED after {step_budget} steps at L={left}, R={right}")
+            return -1, trace, steps, True
+
+        mid = (left + right) // 2
+        splitter_key = arr[mid]
+        trace.append(
+            f"step={steps}: range=[{left}..{right}], splitter={splitter_key}, target={target}"
+        )
+        if splitter_key >= target:
+            right = mid if keep_mid else mid - 1
+            trace.append(f"key({splitter_key}) >= {target} -> right={right}")
+        else:
+            left = mid + 1
+            trace.append(f"go right subtree (left={left})")
+
+    leaf = arr[left]
+    result = leaf if leaf >= target else -1
+    trace.append(
+        f"LEAF index={left}, key={leaf} -> locate({target})={result if result != -1 else 'infinity (-1)'}"
+    )
+    return result, trace, steps, False
+
+
+def run_hash_linear_probing_wrap(
+    arr: list[int],
+    target: int,
+    wrap_around: bool = True,
+    step_budget: int = BINARY_SEARCH_STEP_BUDGET,
+) -> tuple[int, list[str], int, bool]:
+    """Execute linear probing find(k) with buggy (idx + 1) or reference ((idx + 1) % m)."""
+    m = len(arr)
+    idx = target % m
+    steps = 0
+    trace: list[str] = []
+
+    while steps < m:
+        steps += 1
+        if steps > step_budget:
+            trace.append(f"BUDGET_EXCEEDED after {step_budget} steps at idx={idx}")
+            return -1, trace, steps, True
+
+        if idx >= m:
+            trace.append(f"OUT_OF_BOUNDS at idx={idx} (no % m wrap-around) -> return -1")
+            return -1, trace, steps, False
+
+        slot = arr[idx]
+        trace.append(f"probe={steps}: slot={idx}, val={slot}, target={target}")
+        if slot == target:
+            trace.append(f"FOUND key {target} at slot {idx}")
+            return idx, trace, steps, False
+        if slot == -1:
+            trace.append(f"EMPTY slot -1 at {idx} -> return -1")
+            return -1, trace, steps, False
+
+        idx = (idx + 1) % m if wrap_around else idx + 1
+        if not wrap_around and idx >= m:
+            trace.append(f"STOPPED AT END idx={idx} without % m wrap -> return -1")
+            return -1, trace, steps, False
+
+    trace.append("TABLE_SCANNED -> return -1")
+    return -1, trace, steps, False
+
+
+def run_hash_linear_probing_steps(
+    arr: list[int],
+    target: int,
+    check_all_slots: bool = True,
+    step_budget: int = BINARY_SEARCH_STEP_BUDGET,
+) -> tuple[int, list[str], int, bool]:
+    """Execute linear probing find(k) with buggy (range(m - 1)) or reference (range(m))."""
+    m = len(arr)
+    idx = target % m
+    steps = 0
+    trace: list[str] = []
+    limit = m if check_all_slots else max(0, m - 1)
+
+    for _ in range(limit):
+        steps += 1
+        if steps > step_budget:
+            trace.append(f"BUDGET_EXCEEDED after {step_budget} steps at idx={idx}")
+            return -1, trace, steps, True
+
+        slot = arr[idx]
+        trace.append(f"probe={steps}: slot={idx}, val={slot}, target={target}")
+        if slot == target:
+            trace.append(f"FOUND key {target} at slot {idx}")
+            return idx, trace, steps, False
+        if slot == -1:
+            trace.append(f"EMPTY slot -1 at {idx} -> return -1")
+            return -1, trace, steps, False
+        idx = (idx + 1) % m
+
+    trace.append(f"PROBED {limit}/{m} SLOTS -> return -1")
+    return -1, trace, steps, False
+
+
 def _validate_reference_output(
     algorithm: str,
     arr: list[int],
@@ -228,13 +539,46 @@ def _validate_reference_output(
             and arr[reference_output] == target
             and target not in arr[:reference_output]
         )
-    if algorithm == "bst_locate":
+    if algorithm in ("bst_locate", "bst_locate_leaf", "bst_locate_split"):
         assert target is not None
         expected_candidates = [val for val in arr if val >= target]
         expected = expected_candidates[0] if expected_candidates else -1
         return reference_output == expected
     if algorithm == "insertion_sort":
         return reference_output == sorted(arr)
+    if algorithm in ("min_heap_sift_down", "min_heap_leaf_bound"):
+        ref_heap, _, _, exceeded = run_min_heap_sift_down(arr, compare_smallest=True)
+        return (
+            not exceeded
+            and isinstance(reference_output, list)
+            and sorted(reference_output) == sorted(arr)
+            and reference_output == ref_heap
+        )
+    if algorithm == "min_heap_sift_up":
+        ref_heap, _, _, exceeded = run_min_heap_sift_up(arr, check_root=True)
+        return (
+            not exceeded
+            and isinstance(reference_output, list)
+            and sorted(reference_output) == sorted(arr)
+            and reference_output == ref_heap
+        )
+    if algorithm in (
+        "hash_linear_probing",
+        "hash_linear_probing_wrap",
+        "hash_linear_probing_steps",
+    ):
+        assert target is not None and len(arr) > 0
+        m = len(arr)
+        idx = target % m
+        expected = -1
+        for _ in range(m):
+            if arr[idx] == target:
+                expected = idx
+                break
+            if arr[idx] == -1:
+                break
+            idx = (idx + 1) % m
+        return reference_output == expected
     return False
 
 
@@ -294,7 +638,13 @@ def verify_counterexample(
             f"Keep test arrays at most {MAX_ARRAY_LENGTH} elements.",
         )
 
-    if algorithm in ("binary_search", "binary_search_first_occurrence", "bst_locate"):
+    if algorithm in (
+        "binary_search",
+        "binary_search_first_occurrence",
+        "bst_locate",
+        "bst_locate_leaf",
+        "bst_locate_split",
+    ):
         if target is None:
             return _error_result(
                 algorithm,
@@ -313,7 +663,7 @@ def verify_counterexample(
                 effective_budget,
                 "Search verification requires a sorted array in ascending order (e.g. 1, 3, 5, 7).",
             )
-        if algorithm == "bst_locate" and len(set(arr)) != len(arr):
+        if algorithm in ("bst_locate", "bst_locate_leaf", "bst_locate_split") and len(set(arr)) != len(arr):
             return _error_result(
                 algorithm,
                 arr,
@@ -321,6 +671,30 @@ def verify_counterexample(
                 run_fixed_version,
                 effective_budget,
                 "BST locate requires unique leaf keys in ascending order (e.g. 3, 5, 10, 14, 19, 28).",
+            )
+
+    if algorithm in (
+        "hash_linear_probing",
+        "hash_linear_probing_wrap",
+        "hash_linear_probing_steps",
+    ):
+        if target is None or target < 0:
+            return _error_result(
+                algorithm,
+                arr,
+                target,
+                run_fixed_version,
+                effective_budget,
+                "A non-negative integer key is required for hash table search.",
+            )
+        if any(item < -2 for item in arr):
+            return _error_result(
+                algorithm,
+                arr,
+                target,
+                run_fixed_version,
+                effective_budget,
+                "Hash slots accept keys >= 0, -1 (empty), or -2 (deleted tombstone).",
             )
 
     if algorithm == "binary_search":
@@ -353,6 +727,67 @@ def verify_counterexample(
         )
         reference_output, _, _, ref_exceeded = run_bst_locate(
             arr, target, inclusive_left=True, step_budget=effective_budget
+        )
+    elif algorithm == "bst_locate_leaf":
+        assert target is not None
+        actual_output, trace, steps, budget_exceeded = run_bst_locate_leaf(
+            arr, target, inclusive_leaf=run_fixed_version, step_budget=effective_budget
+        )
+        reference_output, _, _, ref_exceeded = run_bst_locate_leaf(
+            arr, target, inclusive_leaf=True, step_budget=effective_budget
+        )
+    elif algorithm == "bst_locate_split":
+        assert target is not None
+        actual_output, trace, steps, budget_exceeded = run_bst_locate_split(
+            arr, target, keep_mid=run_fixed_version, step_budget=effective_budget
+        )
+        reference_output, _, _, ref_exceeded = run_bst_locate_split(
+            arr, target, keep_mid=True, step_budget=effective_budget
+        )
+    elif algorithm == "min_heap_sift_down":
+        actual_output, trace, steps, budget_exceeded = run_min_heap_sift_down(
+            arr, compare_smallest=run_fixed_version, step_budget=effective_budget
+        )
+        reference_output, _, _, ref_exceeded = run_min_heap_sift_down(
+            arr, compare_smallest=True, step_budget=effective_budget
+        )
+    elif algorithm == "min_heap_sift_up":
+        actual_output, trace, steps, budget_exceeded = run_min_heap_sift_up(
+            arr, check_root=run_fixed_version, step_budget=effective_budget
+        )
+        reference_output, _, _, ref_exceeded = run_min_heap_sift_up(
+            arr, check_root=True, step_budget=effective_budget
+        )
+    elif algorithm == "min_heap_leaf_bound":
+        actual_output, trace, steps, budget_exceeded = run_min_heap_leaf_bound(
+            arr, include_last_leaf=run_fixed_version, step_budget=effective_budget
+        )
+        reference_output, _, _, ref_exceeded = run_min_heap_leaf_bound(
+            arr, include_last_leaf=True, step_budget=effective_budget
+        )
+    elif algorithm == "hash_linear_probing":
+        assert target is not None
+        actual_output, trace, steps, budget_exceeded = run_hash_linear_probing(
+            arr, target, skip_tombstones=run_fixed_version, step_budget=effective_budget
+        )
+        reference_output, _, _, ref_exceeded = run_hash_linear_probing(
+            arr, target, skip_tombstones=True, step_budget=effective_budget
+        )
+    elif algorithm == "hash_linear_probing_wrap":
+        assert target is not None
+        actual_output, trace, steps, budget_exceeded = run_hash_linear_probing_wrap(
+            arr, target, wrap_around=run_fixed_version, step_budget=effective_budget
+        )
+        reference_output, _, _, ref_exceeded = run_hash_linear_probing_wrap(
+            arr, target, wrap_around=True, step_budget=effective_budget
+        )
+    elif algorithm == "hash_linear_probing_steps":
+        assert target is not None
+        actual_output, trace, steps, budget_exceeded = run_hash_linear_probing_steps(
+            arr, target, check_all_slots=run_fixed_version, step_budget=effective_budget
+        )
+        reference_output, _, _, ref_exceeded = run_hash_linear_probing_steps(
+            arr, target, check_all_slots=True, step_budget=effective_budget
         )
     else:
         return _error_result(
@@ -613,6 +1048,262 @@ def grade_trace_mission(
 
 def _patch_spec(algorithm: str) -> dict[str, Any]:
     """Return canonical Mission 2 patch configuration for supported algorithms."""
+    if algorithm == "min_heap_sift_up":
+        return {
+            "algorithm": "min_heap_sift_up",
+            "prompt": "Pick the loop condition in siftUp() so a new small key can bubble all the way up to root index 0.",
+            "canonical_order": ["u_init", "u_loop", "u_cmp", "u_swap"],
+            "blocks": [
+                PatchBlockSchema(block_id="u_init", code="i = len(arr) - 1"),
+                PatchBlockSchema(block_id="u_loop", code="<SIFT_UP_GUARD>"),
+                PatchBlockSchema(block_id="u_cmp", code="    parent = (i - 1) // 2; if arr[i] >= arr[parent]: break"),
+                PatchBlockSchema(block_id="u_swap", code="    arr[i], arr[parent] = arr[parent], arr[i]; i = parent"),
+            ],
+            "correct_condition": "cond_gt0",
+            "conditions": [
+                PatchConditionOptionSchema(
+                    condition_id="cond_gt1",
+                    code="while i > 1:",
+                ),
+                PatchConditionOptionSchema(
+                    condition_id="cond_gt0",
+                    code="while i > 0:",
+                ),
+                PatchConditionOptionSchema(
+                    condition_id="cond_if_once",
+                    code="if i > 0:  # single swap only",
+                ),
+            ],
+            "tests": [
+                ("Insert 4 into [2, 5, 8, 4] (stops at parent 2)", [2, 5, 8, 4], None, [2, 4, 8, 5]),
+                ("Insert 1 into [5, 8, 10, 1] (must reach root index 0)", [5, 8, 10, 1], None, [1, 5, 10, 8]),
+                ("Two-node heap [9, 3] (child at index 1 swaps with root)", [9, 3], None, [3, 9]),
+            ],
+        }
+    if algorithm == "min_heap_leaf_bound":
+        return {
+            "algorithm": "min_heap_leaf_bound",
+            "prompt": "Pick the leaf-stop guard in siftDown() so the last node with a single left child still gets checked.",
+            "canonical_order": ["l_idx", "l_stop", "l_pick", "l_swap"],
+            "blocks": [
+                PatchBlockSchema(block_id="l_idx", code="left = 2 * i + 1; right = 2 * i + 2"),
+                PatchBlockSchema(block_id="l_stop", code="<LEAF_STOP_GUARD>"),
+                PatchBlockSchema(block_id="l_pick", code="smallest = min child of i"),
+                PatchBlockSchema(block_id="l_swap", code="if smallest != i: swap(arr, i, smallest)"),
+            ],
+            "correct_condition": "cond_n",
+            "conditions": [
+                PatchConditionOptionSchema(
+                    condition_id="cond_n_minus_1",
+                    code="if left >= n - 1: break",
+                ),
+                PatchConditionOptionSchema(
+                    condition_id="cond_n",
+                    code="if left >= n: break",
+                ),
+                PatchConditionOptionSchema(
+                    condition_id="cond_right_n",
+                    code="if right >= n: break",
+                ),
+            ],
+            "tests": [
+                ("Full tree [10, 4, 8, 12, 15] (stops cleanly)", [10, 4, 8, 12, 15], None, [4, 10, 8, 12, 15]),
+                ("Even-size heap [12, 5, 8, 7] (left == n - 1 at index 1)", [12, 5, 8, 7], None, [5, 7, 8, 12]),
+                ("Two-node heap [10, 3] (single left child at index 1)", [10, 3], None, [3, 10]),
+            ],
+        }
+    if algorithm == "bst_locate_leaf":
+        return {
+            "algorithm": "bst_locate_leaf",
+            "prompt": "Pick the final leaf check in external BST locate(k) so an exact leaf match is accepted.",
+            "canonical_order": ["tl_init", "tl_loop", "tl_step", "tl_ret"],
+            "blocks": [
+                PatchBlockSchema(block_id="tl_init", code="left, right = 0, len(arr) - 1"),
+                PatchBlockSchema(block_id="tl_loop", code="while left < right: mid = (left + right) // 2"),
+                PatchBlockSchema(block_id="tl_step", code="if arr[mid] >= target: right = mid\nelse: left = mid + 1"),
+                PatchBlockSchema(block_id="tl_ret", code="<LEAF_CHECK>"),
+            ],
+            "correct_condition": "cond_leaf_ge",
+            "conditions": [
+                PatchConditionOptionSchema(
+                    condition_id="cond_leaf_gt",
+                    code="return arr[left] if arr[left] > target else -1",
+                ),
+                PatchConditionOptionSchema(
+                    condition_id="cond_leaf_ge",
+                    code="return arr[left] if arr[left] >= target else -1",
+                ),
+                PatchConditionOptionSchema(
+                    condition_id="cond_leaf_eq",
+                    code="return arr[left] if arr[left] == target else -1",
+                ),
+            ],
+            "tests": [
+                ("Between leaves [3, 5, 10, 14, 19, 28], target=9", [3, 5, 10, 14, 19, 28], 9, 10),
+                ("Exact max leaf [3, 5, 10, 14, 19, 28], target=28", [3, 5, 10, 14, 19, 28], 28, 28),
+                ("Exact splitter leaf [3, 5, 10, 14, 19, 28], target=10", [3, 5, 10, 14, 19, 28], 10, 10),
+            ],
+        }
+    if algorithm == "bst_locate_split":
+        return {
+            "algorithm": "bst_locate_split",
+            "prompt": "Pick the left-subtree update in external BST locate(k) so splitter mid stays inside [left..right].",
+            "canonical_order": ["ts_init", "ts_loop", "ts_left", "ts_ret"],
+            "blocks": [
+                PatchBlockSchema(block_id="ts_init", code="left, right = 0, len(arr) - 1"),
+                PatchBlockSchema(block_id="ts_loop", code="while left < right: mid = (left + right) // 2"),
+                PatchBlockSchema(block_id="ts_left", code="if arr[mid] >= target: <LEFT_UPDATE>\nelse: left = mid + 1"),
+                PatchBlockSchema(block_id="ts_ret", code="return arr[left] if arr[left] >= target else -1"),
+            ],
+            "correct_condition": "cond_mid",
+            "conditions": [
+                PatchConditionOptionSchema(
+                    condition_id="cond_mid_minus_1",
+                    code="right = mid - 1",
+                ),
+                PatchConditionOptionSchema(
+                    condition_id="cond_mid",
+                    code="right = mid",
+                ),
+                PatchConditionOptionSchema(
+                    condition_id="cond_mid_plus_1",
+                    code="right = mid + 1",
+                ),
+            ],
+            "tests": [
+                ("Strict smaller [3, 5, 10, 14, 19, 28], target=4", [3, 5, 10, 14, 19, 28], 4, 5),
+                ("Exact splitter [3, 5, 10, 14, 19, 28], target=10", [3, 5, 10, 14, 19, 28], 10, 10),
+                ("Upper splitter [3, 5, 10, 14, 19, 28], target=19", [3, 5, 10, 14, 19, 28], 19, 19),
+            ],
+        }
+    if algorithm == "hash_linear_probing_wrap":
+        return {
+            "algorithm": "hash_linear_probing_wrap",
+            "prompt": "Pick the probe-index update in linear probing find(k) so searches wrap from slot m-1 back to 0.",
+            "canonical_order": ["w_hash", "w_loop", "w_check", "w_step"],
+            "blocks": [
+                PatchBlockSchema(block_id="w_hash", code="m = len(arr); idx = target % m"),
+                PatchBlockSchema(block_id="w_loop", code="steps = 0\nwhile steps < m:"),
+                PatchBlockSchema(block_id="w_check", code="    if arr[idx] == target: return idx\n    if arr[idx] == -1: return -1"),
+                PatchBlockSchema(block_id="w_step", code="    steps += 1; <WRAP_STEP>"),
+            ],
+            "correct_condition": "cond_mod_m",
+            "conditions": [
+                PatchConditionOptionSchema(
+                    condition_id="cond_no_wrap",
+                    code="idx = idx + 1",
+                ),
+                PatchConditionOptionSchema(
+                    condition_id="cond_mod_m",
+                    code="idx = (idx + 1) % m",
+                ),
+                PatchConditionOptionSchema(
+                    condition_id="cond_mod_m_minus_1",
+                    code="idx = (idx + 1) % max(1, m - 1)",
+                ),
+            ],
+            "tests": [
+                ("No wrap needed [10, 15, -1, 13, -1], target=15", [10, 15, -1, 13, -1], 15, 1),
+                ("Wrap past end [14, -1, -1, 8, 9], target=14", [14, -1, -1, 8, 9], 14, 0),
+                ("Wrap past tombstone [14, -1, -1, -1, -2], target=14", [14, -1, -1, -1, -2], 14, 0),
+            ],
+        }
+    if algorithm == "hash_linear_probing_steps":
+        return {
+            "algorithm": "hash_linear_probing_steps",
+            "prompt": "Pick the probe loop count in linear probing find(k) so all m slots can be inspected.",
+            "canonical_order": ["hs_hash", "hs_loop", "hs_check", "hs_step"],
+            "blocks": [
+                PatchBlockSchema(block_id="hs_hash", code="m = len(arr); idx = target % m"),
+                PatchBlockSchema(block_id="hs_loop", code="<PROBE_LOOP>"),
+                PatchBlockSchema(block_id="hs_check", code="    if arr[idx] == target: return idx\n    if arr[idx] == -1: return -1"),
+                PatchBlockSchema(block_id="hs_step", code="    idx = (idx + 1) % m"),
+            ],
+            "correct_condition": "cond_m",
+            "conditions": [
+                PatchConditionOptionSchema(
+                    condition_id="cond_m_minus_1",
+                    code="for _ in range(m - 1):",
+                ),
+                PatchConditionOptionSchema(
+                    condition_id="cond_m",
+                    code="for _ in range(m):",
+                ),
+                PatchConditionOptionSchema(
+                    condition_id="cond_half_m",
+                    code="for _ in range(m // 2):",
+                ),
+            ],
+            "tests": [
+                ("Early hit [10, 15, -1, 13, -1], target=15", [10, 15, -1, 13, -1], 15, 1),
+                ("Full table last slot [5, 10, 6, 7], target=10", [5, 10, 6, 7], 10, 1),
+                ("All tombstones before key [9, -2, -2, -2], target=9", [9, -2, -2, -2], 9, 0),
+            ],
+        }
+    if algorithm == "min_heap_sift_down":
+        return {
+            "algorithm": "min_heap_sift_down",
+            "prompt": "Pick the right-child comparison in siftDown() so the root swaps with the smaller child.",
+            "canonical_order": ["h_init", "h_left", "h_right", "h_swap"],
+            "blocks": [
+                PatchBlockSchema(block_id="h_init", code="smallest = i; left = 2 * i + 1; right = 2 * i + 2"),
+                PatchBlockSchema(block_id="h_left", code="if left < n and arr[left] < arr[smallest]: smallest = left"),
+                PatchBlockSchema(block_id="h_right", code="<RIGHT_CHILD_CHECK>"),
+                PatchBlockSchema(block_id="h_swap", code="if smallest != i: swap(arr, i, smallest)"),
+            ],
+            "correct_condition": "cond_right_smallest",
+            "conditions": [
+                PatchConditionOptionSchema(
+                    condition_id="cond_right_parent",
+                    code="if right < n and arr[right] < arr[i]:",
+                ),
+                PatchConditionOptionSchema(
+                    condition_id="cond_right_smallest",
+                    code="if right < n and arr[right] < arr[smallest]:",
+                ),
+                PatchConditionOptionSchema(
+                    condition_id="cond_right_gt",
+                    code="if right < n and arr[right] > arr[smallest]:",
+                ),
+            ],
+            "tests": [
+                ("Normal heap [10, 5, 12, 14, 15] (right child larger)", [10, 5, 12, 14, 15], None, [5, 10, 12, 14, 15]),
+                ("Both children smaller [18, 5, 8, 10, 9] (TUM Slide 16)", [18, 5, 8, 10, 9], None, [5, 9, 8, 10, 18]),
+                ("Three-node heap [9, 2, 7] (left child is minimum)", [9, 2, 7], None, [2, 9, 7]),
+            ],
+        }
+    if algorithm == "hash_linear_probing":
+        return {
+            "algorithm": "hash_linear_probing",
+            "prompt": "Pick the stop condition in linear probing find(k) so deleted tombstones (-2) do not stop search early.",
+            "canonical_order": ["p_hash", "p_loop", "p_stop", "p_step"],
+            "blocks": [
+                PatchBlockSchema(block_id="p_hash", code="idx = target % len(arr)"),
+                PatchBlockSchema(block_id="p_loop", code="for _ in range(len(arr)):"),
+                PatchBlockSchema(block_id="p_stop", code="    if arr[idx] == target: return idx\n    <STOP_CHECK>"),
+                PatchBlockSchema(block_id="p_step", code="    idx = (idx + 1) % len(arr)"),
+            ],
+            "correct_condition": "cond_eq_neg1",
+            "conditions": [
+                PatchConditionOptionSchema(
+                    condition_id="cond_lt_0",
+                    code="if arr[idx] < 0: return -1",
+                ),
+                PatchConditionOptionSchema(
+                    condition_id="cond_eq_neg1",
+                    code="if arr[idx] == -1: return -1",
+                ),
+                PatchConditionOptionSchema(
+                    condition_id="cond_eq_neg2",
+                    code="if arr[idx] == -2: return -1",
+                ),
+            ],
+            "tests": [
+                ("Collision chain [10, 15, -1, 13, -1], target=15", [10, 15, -1, 13, -1], 15, 1),
+                ("Deleted tombstone [-2, 10, -1, 13, -1], target=10", [-2, 10, -1, 13, -1], 10, 1),
+                ("Wrap past tombstone [14, -1, -1, -1, -2], target=14", [14, -1, -1, -1, -2], 14, 0),
+            ],
+        }
     if algorithm == "bst_locate":
         return {
             "algorithm": "bst_locate",
@@ -760,6 +1451,162 @@ def _run_patch_condition(
     algorithm: str, condition_id: str, arr: list[int], target: Optional[int]
 ) -> Any:
     """Run one selected Mission 2 loop guard deterministically against real inputs."""
+    if algorithm == "min_heap_sift_up":
+        if condition_id == "cond_gt0":
+            out, _, _, _ = run_min_heap_sift_up(arr, check_root=True)
+            return out
+        if condition_id == "cond_gt1":
+            out, _, _, _ = run_min_heap_sift_up(arr, check_root=False)
+            return out
+        values = list(arr)
+        i = len(values) - 1
+        if i > 0:
+            parent = (i - 1) // 2
+            if values[i] < values[parent]:
+                values[i], values[parent] = values[parent], values[i]
+        return values
+
+    if algorithm == "min_heap_leaf_bound":
+        if condition_id == "cond_n":
+            out, _, _, _ = run_min_heap_leaf_bound(arr, include_last_leaf=True)
+            return out
+        if condition_id == "cond_n_minus_1":
+            out, _, _, _ = run_min_heap_leaf_bound(arr, include_last_leaf=False)
+            return out
+        values = list(arr)
+        n = len(values)
+        i = 0
+        steps = 0
+        while steps < INSERTION_SORT_STEP_BUDGET:
+            steps += 1
+            left = 2 * i + 1
+            right = 2 * i + 2
+            if right >= n:
+                break
+            smallest = left if values[left] < values[i] else i
+            if values[right] < values[smallest]:
+                smallest = right
+            if smallest == i:
+                break
+            values[i], values[smallest] = values[smallest], values[i]
+            i = smallest
+        return values
+
+    if algorithm == "bst_locate_leaf":
+        assert target is not None
+        if condition_id == "cond_leaf_ge":
+            out, _, _, _ = run_bst_locate_leaf(arr, target, inclusive_leaf=True)
+            return out
+        if condition_id == "cond_leaf_gt":
+            out, _, _, _ = run_bst_locate_leaf(arr, target, inclusive_leaf=False)
+            return out
+        left, right = 0, len(arr) - 1
+        while left < right:
+            mid = (left + right) // 2
+            if arr[mid] >= target:
+                right = mid
+            else:
+                left = mid + 1
+        return arr[left] if arr[left] == target else -1
+
+    if algorithm == "bst_locate_split":
+        assert target is not None
+        if condition_id == "cond_mid":
+            out, _, _, _ = run_bst_locate_split(arr, target, keep_mid=True)
+            return out
+        if condition_id == "cond_mid_minus_1":
+            out, _, _, _ = run_bst_locate_split(arr, target, keep_mid=False)
+            return out
+        left, right = 0, len(arr) - 1
+        steps = 0
+        while left < right and steps < BINARY_SEARCH_STEP_BUDGET:
+            steps += 1
+            mid = (left + right) // 2
+            if arr[mid] >= target:
+                right = min(len(arr) - 1, mid + 1)
+            else:
+                left = mid + 1
+        return -1
+
+    if algorithm == "hash_linear_probing_wrap":
+        assert target is not None
+        if condition_id == "cond_mod_m":
+            out, _, _, _ = run_hash_linear_probing_wrap(arr, target, wrap_around=True)
+            return out
+        if condition_id == "cond_no_wrap":
+            out, _, _, _ = run_hash_linear_probing_wrap(arr, target, wrap_around=False)
+            return out
+        m = len(arr)
+        idx = target % m
+        mod_base = max(1, m - 1)
+        for _ in range(m):
+            if arr[idx] == target:
+                return idx
+            if arr[idx] == -1:
+                return -1
+            idx = (idx + 1) % mod_base
+        return -1
+
+    if algorithm == "hash_linear_probing_steps":
+        assert target is not None
+        if condition_id == "cond_m":
+            out, _, _, _ = run_hash_linear_probing_steps(arr, target, check_all_slots=True)
+            return out
+        if condition_id == "cond_m_minus_1":
+            out, _, _, _ = run_hash_linear_probing_steps(arr, target, check_all_slots=False)
+            return out
+        m = len(arr)
+        idx = target % m
+        for _ in range(m // 2):
+            if arr[idx] == target:
+                return idx
+            if arr[idx] == -1:
+                return -1
+            idx = (idx + 1) % m
+        return -1
+
+    if algorithm == "min_heap_sift_down":
+        if condition_id == "cond_right_smallest":
+            out, _, _, _ = run_min_heap_sift_down(arr, compare_smallest=True)
+            return out
+        if condition_id == "cond_right_parent":
+            out, _, _, _ = run_min_heap_sift_down(arr, compare_smallest=False)
+            return out
+        values = list(arr)
+        n = len(values)
+        i = 0
+        while True:
+            left = 2 * i + 1
+            right = 2 * i + 2
+            if left >= n:
+                break
+            smallest = left if values[left] < values[i] else i
+            if right < n and values[right] > values[smallest]:
+                smallest = right
+            if smallest == i:
+                break
+            values[i], values[smallest] = values[smallest], values[i]
+            i = smallest
+        return values
+
+    if algorithm == "hash_linear_probing":
+        assert target is not None
+        if condition_id == "cond_eq_neg1":
+            out, _, _, _ = run_hash_linear_probing(arr, target, skip_tombstones=True)
+            return out
+        if condition_id == "cond_lt_0":
+            out, _, _, _ = run_hash_linear_probing(arr, target, skip_tombstones=False)
+            return out
+        m = len(arr)
+        idx = target % m
+        for _ in range(m):
+            if arr[idx] == target:
+                return idx
+            if arr[idx] == -2:
+                return -1
+            idx = (idx + 1) % m
+        return -1
+
     if algorithm == "bst_locate":
         assert target is not None
         if condition_id == "cond_ge":
@@ -885,6 +1732,286 @@ def grade_patch_mission(
 
 def _teach_spec(algorithm: str) -> dict[str, Any]:
     """Return deterministic concept puzzle and rubric for Mission 3 (Teach Alex the Concept)."""
+    if algorithm == "min_heap_sift_up":
+        return {
+            "algorithm": "min_heap_sift_up",
+            "concept_title": "Root Boundary in Binary Min-Heap siftUp()",
+            "alex_question": (
+                "In siftUp(), when index i moves up the tree, why must the loop use `while i > 0` "
+                "instead of `while i > 1`?"
+            ),
+            "alex_misconception": (
+                "Stopping at `i > 1` avoids checking parent index 0 too early."
+            ),
+            "correct_option": "opt_sift_up_root",
+            "options": [
+                TeachOptionSchema(
+                    option_id="opt_sift_up_gt1",
+                    label="Keep while i > 1 because root index 0 is already sorted",
+                ),
+                TeachOptionSchema(
+                    option_id="opt_sift_up_root",
+                    label="Use while i > 0 so nodes at index 1 or 2 compare against root index 0",
+                ),
+                TeachOptionSchema(
+                    option_id="opt_sift_up_once",
+                    label="Swap only one time because one parent comparison is enough",
+                ),
+            ],
+            "explanation_prompt": (
+                "Teach Alex WHY `while i > 0` is needed for nodes reaching index 1 or 2."
+            ),
+            "keyword_groups": [
+                ("root index 0", ("root", "index 0", "0", "parent", "arr[0]")),
+                ("child at index 1 or 2", ("i == 1", "index 1", "index 2", "i > 0", "child", "bubble", "swap")),
+                ("min-heap invariant", ("invariant", "smaller", "minimum", "min", "heap")),
+            ],
+        }
+    if algorithm == "min_heap_leaf_bound":
+        return {
+            "algorithm": "min_heap_leaf_bound",
+            "concept_title": "Last-Leaf Boundary in Binary Min-Heap siftDown()",
+            "alex_question": (
+                "In siftDown(), why should we break on `left >= n` instead of `left >= n - 1`?"
+            ),
+            "alex_misconception": (
+                "If `left == n - 1`, there is no right child so we can stop early."
+            ),
+            "correct_option": "opt_left_ge_n",
+            "options": [
+                TeachOptionSchema(
+                    option_id="opt_left_n_minus_1",
+                    label="Break on left >= n - 1 because nodes need both children to swap",
+                ),
+                TeachOptionSchema(
+                    option_id="opt_left_ge_n",
+                    label="Break only on left >= n so a valid single left child at n - 1 still swaps",
+                ),
+                TeachOptionSchema(
+                    option_id="opt_right_ge_n",
+                    label="Break whenever right >= n to save one comparison",
+                ),
+            ],
+            "explanation_prompt": (
+                "Teach Alex WHY index `n - 1` can still be a valid left child in a min-heap."
+            ),
+            "keyword_groups": [
+                ("valid left child at n - 1", ("n - 1", "left", "single", "child", "last", "valid")),
+                ("heap invariant", ("invariant", "smaller", "parent", "swap", "heap")),
+                ("stop only when out of bounds", ("n", "out of bounds", "leaf", "missing", ">=")),
+            ],
+        }
+    if algorithm == "bst_locate_leaf":
+        return {
+            "algorithm": "bst_locate_leaf",
+            "concept_title": "Inclusive Leaf Check in External BST locate(k)",
+            "alex_question": (
+                "Once locate(k) reaches a single leaf `arr[left]`, why must it check `arr[left] >= target` "
+                "instead of `arr[left] > target`?"
+            ),
+            "alex_misconception": (
+                "Using `>` makes sure we return a key strictly larger than target."
+            ),
+            "correct_option": "opt_leaf_ge",
+            "options": [
+                TeachOptionSchema(
+                    option_id="opt_leaf_gt",
+                    label="Use arr[left] > target so exact keys return -1",
+                ),
+                TeachOptionSchema(
+                    option_id="opt_leaf_ge",
+                    label="Use arr[left] >= target because locate(k) returns the smallest key >= k",
+                ),
+                TeachOptionSchema(
+                    option_id="opt_leaf_eq",
+                    label="Use arr[left] == target because locate only finds exact keys",
+                ),
+            ],
+            "explanation_prompt": (
+                "Teach Alex WHY exact key matches at the leaf must satisfy `arr[left] >= target`."
+            ),
+            "keyword_groups": [
+                ("exact match included", ("equal", "exact", "==", ">=", "match")),
+                ("smallest key >= target", ("minimal", "smallest", "leaf", "locate", "target")),
+                ("avoid false -1", ("-1", "infinity", "miss", "skip", "valid")),
+            ],
+        }
+    if algorithm == "bst_locate_split":
+        return {
+            "algorithm": "bst_locate_split",
+            "concept_title": "Keeping Splitter Bounds Inclusive in External BST locate(k)",
+            "alex_question": (
+                "When `arr[mid] >= target` in external BST locate(k), why do we set `right = mid` "
+                "instead of `right = mid - 1`?"
+            ),
+            "alex_misconception": (
+                "Setting `right = mid - 1` drops `mid` cleanly like standard binary search."
+            ),
+            "correct_option": "opt_keep_mid",
+            "options": [
+                TeachOptionSchema(
+                    option_id="opt_drop_mid",
+                    label="Set right = mid - 1 so mid is excluded from the left range",
+                ),
+                TeachOptionSchema(
+                    option_id="opt_keep_mid",
+                    label="Set right = mid because arr[mid] itself may be the smallest key >= target",
+                ),
+                TeachOptionSchema(
+                    option_id="opt_plus_mid",
+                    label="Set right = mid + 1 to widen the search interval",
+                ),
+            ],
+            "explanation_prompt": (
+                "Teach Alex WHY `mid` must remain inside `[left..right]` when `arr[mid] >= target`."
+            ),
+            "keyword_groups": [
+                ("mid can be the answer", ("mid", "candidate", "smallest", "minimal", "answer", "exact")),
+                ("inclusive left bound", ("right = mid", "keep", "include", "range", "interval", ">=")),
+                ("avoid skipping valid leaf", ("skip", "drop", "miss", "lose", "-1")),
+            ],
+        }
+    if algorithm == "hash_linear_probing_wrap":
+        return {
+            "algorithm": "hash_linear_probing_wrap",
+            "concept_title": "Circular Modulo Wrap-Around in Linear Probing",
+            "alex_question": (
+                "When a hash probe reaches slot `m - 1`, why does `idx = idx + 1` fail instead of "
+                "`idx = (idx + 1) % m`?"
+            ),
+            "alex_misconception": (
+                "Keys collided from near the end stay in slots up to `m - 1`."
+            ),
+            "correct_option": "opt_wrap_mod_m",
+            "options": [
+                TeachOptionSchema(
+                    option_id="opt_no_wrap",
+                    label="Increment idx + 1 without modulo so probes stop at the array end",
+                ),
+                TeachOptionSchema(
+                    option_id="opt_wrap_mod_m",
+                    label="Use (idx + 1) % m so collision chains wrap circularly to slot 0",
+                ),
+                TeachOptionSchema(
+                    option_id="opt_wrap_m_minus_1",
+                    label="Use (idx + 1) % (m - 1) to skip the last hash slot",
+                ),
+            ],
+            "explanation_prompt": (
+                "Teach Alex WHY linear probing needs `% m` to wrap past slot `m - 1`."
+            ),
+            "keyword_groups": [
+                ("modulo m wrap around", ("wrap", "% m", "modulo", "circular", "slot 0", "0")),
+                ("collision chain past end", ("collision", "probe", "end", "m - 1", "index")),
+                ("missed wrapped key", ("miss", "skip", "out of bounds", "return -1")),
+            ],
+        }
+    if algorithm == "hash_linear_probing_steps":
+        return {
+            "algorithm": "hash_linear_probing_steps",
+            "concept_title": "Full-Table Probe Count in Linear Probing",
+            "alex_question": (
+                "Why must linear probing `find(k)` allow `range(m)` probes instead of `range(m - 1)`?"
+            ),
+            "alex_misconception": (
+                "Probing `m - 1` slots is enough because the starting slot was already chosen."
+            ),
+            "correct_option": "opt_range_m",
+            "options": [
+                TeachOptionSchema(
+                    option_id="opt_range_m_minus_1",
+                    label="Check m - 1 slots because the last slot is never needed",
+                ),
+                TeachOptionSchema(
+                    option_id="opt_range_m",
+                    label="Check all m slots so keys on the final slot of a full or tombstone run are found",
+                ),
+                TeachOptionSchema(
+                    option_id="opt_range_half",
+                    label="Check m // 2 slots to limit worst-case runtime",
+                ),
+            ],
+            "explanation_prompt": (
+                "Teach Alex WHY stopping after `m - 1` probes misses a valid key."
+            ),
+            "keyword_groups": [
+                ("all m slots", ("all", "m slots", "range(m)", "final", "last", "full")),
+                ("probe count", ("probe", "tombstone", "collision", "step", "wrap")),
+                ("missed key on last probe", ("miss", "skip", "return -1", "m - 1")),
+            ],
+        }
+    if algorithm == "min_heap_sift_down":
+        return {
+            "algorithm": "min_heap_sift_down",
+            "concept_title": "Binary Min-Heap Invariant During siftDown()",
+            "alex_question": (
+                "In siftDown(), if both children are smaller than parent arr[i], why can't I check "
+                "`arr[right] < arr[i]` and swap with the right child?"
+            ),
+            "alex_misconception": (
+                "Checking `arr[right] < arr[i]` already swaps with a child smaller than the parent."
+            ),
+            "correct_option": "opt_pick_smallest",
+            "options": [
+                TeachOptionSchema(
+                    option_id="opt_right_vs_parent",
+                    label="Compare arr[right] < arr[i] because swapping any smaller child works",
+                ),
+                TeachOptionSchema(
+                    option_id="opt_pick_smallest",
+                    label="Compare arr[right] < arr[smallest] so the minimum child moves to the parent",
+                ),
+                TeachOptionSchema(
+                    option_id="opt_swap_larger",
+                    label="Pick the larger child first so the root stays balanced",
+                ),
+            ],
+            "explanation_prompt": (
+                "Teach Alex WHY siftDown() must promote `min(arr[left], arr[right])` up to index `i`."
+            ),
+            "keyword_groups": [
+                ("smallest or minimum child", ("smallest", "smaller", "minimum", "min", "both")),
+                ("min-heap parent <= child invariant", ("invariant", "parent", "left", "right", "child", "root")),
+                ("invariant violation", ("violate", "break", "greater", "larger", "bigger")),
+            ],
+        }
+
+    if algorithm == "hash_linear_probing":
+        return {
+            "algorithm": "hash_linear_probing",
+            "concept_title": "Linear Probing Search Past Deleted Tombstones",
+            "alex_question": (
+                "A deleted slot (-2) holds no key now. Why can't `find(k)` stop at any negative "
+                "marker like `arr[idx] < 0`?"
+            ),
+            "alex_misconception": (
+                "Stopping on `< 0` skips both empty slots and deleted slots cleanly."
+            ),
+            "correct_option": "opt_skip_tombstone",
+            "options": [
+                TeachOptionSchema(
+                    option_id="opt_stop_negative",
+                    label="Stop whenever arr[idx] < 0 because empty and deleted slots both mean absent",
+                ),
+                TeachOptionSchema(
+                    option_id="opt_skip_tombstone",
+                    label="Stop only on empty (-1) and skip deleted tombstones (-2) along the probe chain",
+                ),
+                TeachOptionSchema(
+                    option_id="opt_stop_tombstone",
+                    label="Stop on -2 deleted markers so probe chains stay short",
+                ),
+            ],
+            "explanation_prompt": (
+                "Teach Alex WHY linear probing must continue past `-2` tombstones and stop only on `-1`."
+            ),
+            "keyword_groups": [
+                ("tombstone deleted marker", ("tombstone", "deleted", "delete", "-2", "removed")),
+                ("empty slot -1 stops probe", ("-1", "empty", "null", "probe", "chain", "after")),
+                ("later keys skipped", ("miss", "skip", "later", "collision", "present", "wrap")),
+            ],
+        }
+
     if algorithm == "bst_locate":
         return {
             "algorithm": "bst_locate",

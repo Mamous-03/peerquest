@@ -53,7 +53,8 @@ _TOPIC_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Binary Search Trees (locate / insert / remove)", ("binäre suchbäume", "binärer suchbaum", "suchbaum-regel", "suchbaum-invariante", "binary search tree", "bst", "locate(")),
     ("AVL Trees & Rotations", ("avl-bäume", "avl-baum", "avl-bedingung", "höhendifferenz", "einfachrotation", "doppelrotation", "avl tree", "balance factor")),
     ("(a, b)-Trees & Split Keys", ("(a, b)-baum", "(a, b)-bäume", "(2, 4)-baum", "split-schlüssel", "konkatenation", "aufspaltung", "b-tree")),
-    ("Binary Heaps & Heapsort", ("binäre heaps", "binären heap", "heapsort", "siftdown", "deletemin", "delmin", "priority queue", "prioritätswarteschlangen")),
+    ("Binary Heaps & Heapsort", ("binäre heaps", "binären heap", "binärer heap", "min-heap", "heapsort", "siftdown", "siftup", "deletemin", "delmin", "priority queue", "prioritätswarteschlangen", "binomial")),
+    ("Hashing & Linear Probing", ("hashing", "hashtabelle", "linearem sondieren", "lineares sondieren", "linear probing", "double hashing", "quadratic probing", "universelles hashing", "perfektes hashing")),
     ("Loop Invariants & Termination", ("loop invariant", "invariant", "invariante", "korrektheit", "termination", "terminate")),
     ("Recursion & Base Cases", ("recursion", "recursive", "rekursion", "base case")),
     ("Divide & Conquer Sorting", ("merge sort", "quicksort", "divide and conquer")),
@@ -106,6 +107,7 @@ class ExtractedCourseSignals:
     matched_algorithm: str
     slide_count: int
     total_words: int
+    has_algorithm_match: bool = True
 
 
 def _extract_headings(text: str) -> list[str]:
@@ -133,7 +135,8 @@ def _extract_headings(text: str) -> list[str]:
 
 def extract_document_text(filename: str, raw_bytes: bytes) -> ParsedDocument:
     """Parse an uploaded .pdf, .txt, or .md file without calling any LLM."""
-    safe_name = Path(filename or "upload.txt").name
+    raw_tail = re.split(r"[/\\]", filename or "upload.txt")[-1]
+    safe_name = re.sub(r"[\x00-\x1f\x7f]", "", raw_tail).strip() or "upload.txt"
     ext = Path(safe_name).suffix.lower()
     if ext not in ALLOWED_EXTENSIONS:
         allowed = ", ".join(sorted(ALLOWED_EXTENSIONS))
@@ -145,9 +148,12 @@ def extract_document_text(filename: str, raw_bytes: bytes) -> ParsedDocument:
         )
 
     if ext == ".pdf":
-        reader = PdfReader(BytesIO(raw_bytes))
-        pages = reader.pages[:MAX_PDF_PAGES]
-        page_texts = [(page.extract_text() or "").strip() for page in pages]
+        try:
+            reader = PdfReader(BytesIO(raw_bytes))
+            pages = reader.pages[:MAX_PDF_PAGES]
+            page_texts = [(page.extract_text() or "").strip() for page in pages]
+        except Exception as exc:
+            raise ValueError(f"Could not read PDF file '{safe_name}'.") from exc
         page_count = max(1, len(pages))
         combined = "\n\n".join(part for part in page_texts if part)
     else:
@@ -184,6 +190,13 @@ def _fallback_topics(combined: str, headings: list[str]) -> list[str]:
     counts = Counter(word for word in words if word not in _STOPWORDS)
     top = [word.title() for word, _ in counts.most_common(4)]
     return top or ["Algorithm Logic & Edge Cases"]
+
+
+def _count_keyword_hits(lowered: str, kw: str) -> int:
+    """Count keyword occurrences using word boundaries for short alphanumeric tokens."""
+    if kw.isalnum() and len(kw) <= 4:
+        return len(re.findall(rf"(?<![a-z0-9]){re.escape(kw)}(?![a-z0-9])", lowered))
+    return lowered.count(kw)
 
 
 def extract_course_signals(
@@ -226,27 +239,30 @@ def extract_course_signals(
         if norm not in complexity_terms:
             complexity_terms.append(norm)
 
-    topics: list[str] = []
-    for topic_name, keywords in _TOPIC_PATTERNS:
-        if any(kw in lowered for kw in keywords):
-            topics.append(topic_name)
+    scored_topics: list[tuple[int, int, str]] = []
+    for idx, (topic_name, keywords) in enumerate(_TOPIC_PATTERNS):
+        hits = sum(_count_keyword_hits(lowered, kw) for kw in keywords)
+        if hits > 0:
+            scored_topics.append((hits, -idx, topic_name))
+    scored_topics.sort(reverse=True)
+    topics = [name for _, _, name in scored_topics]
 
     if not topics:
         topics = _fallback_topics(combined, _extract_headings(combined))
 
     insertion_hits = sum(
-        lowered.count(kw)
+        _count_keyword_hits(lowered, kw)
         for kw in ("insertion sort", "einfügesortieren", "j >= 0", "j > 0", "shift")
     )
     binary_hits = sum(
-        lowered.count(kw)
+        _count_keyword_hits(lowered, kw)
         for kw in ("binary search", "binäre suche", "left <= right", "left < right", "mid")
     )
     dup_hits = sum(
-        lowered.count(kw) for kw in ("first occurrence", "duplicate", "duplicates", "leftmost")
+        _count_keyword_hits(lowered, kw) for kw in ("first occurrence", "duplicate", "duplicates", "leftmost")
     )
     bst_hits = sum(
-        lowered.count(kw)
+        _count_keyword_hits(lowered, kw)
         for kw in (
             "suchbaum",
             "suchbäume",
@@ -261,15 +277,62 @@ def extract_course_signals(
             "splitter key",
         )
     )
+    heap_hits = sum(
+        _count_keyword_hits(lowered, kw)
+        for kw in (
+            "binäre heaps",
+            "binären heap",
+            "binärer heap",
+            "min-heap",
+            "priority queue",
+            "prioritätswarteschlangen",
+            "siftdown",
+            "siftup",
+            "deletemin",
+            "heapsort",
+        )
+    )
+    hash_hits = sum(
+        _count_keyword_hits(lowered, kw)
+        for kw in (
+            "linearem sondieren",
+            "lineares sondieren",
+            "linear probing",
+            "quadratic probing",
+            "double hashing",
+            "universelles hashing",
+            "hashtabelle",
+            "hashing",
+            "kollision",
+        )
+    )
 
-    if bst_hits > 0 and bst_hits >= max(insertion_hits, binary_hits):
-        matched_algorithm = "bst_locate"
-    elif insertion_hits > binary_hits and insertion_hits > 0:
-        matched_algorithm = "insertion_sort"
-    elif dup_hits > 0:
-        matched_algorithm = "binary_search_first_occurrence"
-    else:
+    score_map = {
+        "bst_locate": bst_hits,
+        "min_heap_sift_down": heap_hits,
+        "hash_linear_probing": hash_hits,
+        "insertion_sort": insertion_hits,
+        "binary_search_first_occurrence": dup_hits,
+        "binary_search": binary_hits,
+    }
+    max_hits = max(score_map.values())
+    if max_hits == 0:
         matched_algorithm = "binary_search"
+        has_algorithm_match = False
+    else:
+        has_algorithm_match = True
+        if bst_hits > 0 and bst_hits >= max(insertion_hits, binary_hits, heap_hits, hash_hits):
+            matched_algorithm = "bst_locate"
+        elif heap_hits > 0 and heap_hits >= max(bst_hits, hash_hits, insertion_hits, binary_hits):
+            matched_algorithm = "min_heap_sift_down"
+        elif hash_hits > 0 and hash_hits >= max(bst_hits, heap_hits, insertion_hits, binary_hits):
+            matched_algorithm = "hash_linear_probing"
+        elif insertion_hits > 0 and insertion_hits >= max(bst_hits, heap_hits, hash_hits, binary_hits):
+            matched_algorithm = "insertion_sort"
+        elif dup_hits > 0:
+            matched_algorithm = "binary_search_first_occurrence"
+        else:
+            matched_algorithm = "binary_search"
 
     total_words = len(re.findall(r"\S+", combined))
     return ExtractedCourseSignals(
@@ -280,4 +343,5 @@ def extract_course_signals(
         matched_algorithm=matched_algorithm,
         slide_count=max(1, slide_count),
         total_words=total_words,
+        has_algorithm_match=has_algorithm_match,
     )

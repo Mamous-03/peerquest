@@ -9,20 +9,20 @@ import {
   type ReactNode,
 } from "react";
 import {
-  fetchChapters,
+  fetchAgentTraces,
   fetchHealth,
   fetchNotes,
   fetchProgress,
-  fetchRoadmap,
+  fetchWeeks,
   generateChapterFromUploads,
   resetLearner,
-  type ChaptersResponse,
+  type AgentTracesResponse,
   type GeneratedChapterRecord,
   type HealthResponse,
   type LearnerId,
   type LearnerProgressResponse,
-  type LearnerRoadmapResponse,
   type NotesListResponse,
+  type WeeksOverviewResponse,
 } from "@/lib/api";
 
 const LEARNER_STORAGE_KEY = "peerquest-active-learner";
@@ -31,10 +31,10 @@ type PeerQuestContextValue = {
   learnerId: LearnerId;
   setLearnerId: (id: LearnerId) => void;
   health: HealthResponse | null;
-  chaptersData: ChaptersResponse | null;
-  roadmap: LearnerRoadmapResponse | null;
+  weeksData: WeeksOverviewResponse | null;
   progress: LearnerProgressResponse | null;
   notes: NotesListResponse | null;
+  traces: AgentTracesResponse | null;
   loading: boolean;
   resetting: boolean;
   backendOnline: boolean;
@@ -49,10 +49,10 @@ const PeerQuestContext = createContext<PeerQuestContextValue | null>(null);
 export function PeerQuestProvider({ children }: { children: ReactNode }) {
   const [learnerId, setLearnerIdState] = useState<LearnerId>("student_a");
   const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [chaptersData, setChaptersData] = useState<ChaptersResponse | null>(null);
-  const [roadmap, setRoadmap] = useState<LearnerRoadmapResponse | null>(null);
+  const [weeksData, setWeeksData] = useState<WeeksOverviewResponse | null>(null);
   const [progress, setProgress] = useState<LearnerProgressResponse | null>(null);
   const [notes, setNotes] = useState<NotesListResponse | null>(null);
+  const [traces, setTraces] = useState<AgentTracesResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [resetting, setResetting] = useState(false);
   const [backendOnline, setBackendOnline] = useState(true);
@@ -65,7 +65,7 @@ export function PeerQuestProvider({ children }: { children: ReactNode }) {
         setLearnerIdState(saved);
       }
     } catch {
-      // Ignore unavailable storage.
+      // Ignore unavailable browser storage.
     }
   }, []);
 
@@ -74,18 +74,18 @@ export function PeerQuestProvider({ children }: { children: ReactNode }) {
       const activeId = targetLearner ?? learnerId;
       setLoading(true);
       try {
-        const [h, ch, rm, prog, n] = await Promise.all([
+        const [h, wks, prog, n, tr] = await Promise.all([
           fetchHealth(),
-          fetchChapters(),
-          fetchRoadmap(activeId),
+          fetchWeeks(activeId),
           fetchProgress(activeId),
           fetchNotes(activeId),
+          fetchAgentTraces(activeId),
         ]);
         setHealth(h);
-        setChaptersData(ch);
-        setRoadmap(rm);
+        setWeeksData(wks);
         setProgress(prog);
         setNotes(n);
+        setTraces(tr);
         setBackendOnline(true);
         setError(null);
       } catch (err) {
@@ -107,7 +107,7 @@ export function PeerQuestProvider({ children }: { children: ReactNode }) {
     try {
       sessionStorage.setItem(LEARNER_STORAGE_KEY, id);
     } catch {
-      // Ignore storage error.
+      // Ignore unavailable browser storage.
     }
   }, []);
 
@@ -139,10 +139,10 @@ export function PeerQuestProvider({ children }: { children: ReactNode }) {
         learnerId,
         setLearnerId,
         health,
-        chaptersData,
-        roadmap,
+        weeksData,
         progress,
         notes,
+        traces,
         loading,
         resetting,
         backendOnline,

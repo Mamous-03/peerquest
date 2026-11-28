@@ -13,14 +13,22 @@ from botocore.exceptions import ClientError
 from dotenv import dotenv_values
 from pydantic import BaseModel, ValidationError
 
+from backend.guardrails import sanitize_text
+from backend.prompts import load_prompt
 from backend.schemas import (
     BlindSpotSchema,
+    CustomSlidePuzzlesSchema,
+    CustomTeachSpecSchema,
+    CustomWarmupCheckSchema,
+    CustomWarmupSchema,
     DreamBlueprintSchema,
     DreamStageSchema,
     GeneratedStorylinePayload,
+    PatchConditionOptionSchema,
     PeerResponseSchema,
     PrunedLogSchema,
     StoryMissionPlanSchema,
+    TeachOptionSchema,
     VerifierResultSchema,
 )
 
@@ -300,11 +308,12 @@ class PeerQuestBedrockClient:
         if demo_mode or not providers:
             return fallback_factory(), "demo_fallback", "deterministic-fallback"
 
-        max_tokens = (
-            1400
-            if schema_cls in (DreamBlueprintSchema, GeneratedStorylinePayload)
-            else 700
-        )
+        if schema_cls is CustomSlidePuzzlesSchema:
+            max_tokens = 1800
+        elif schema_cls in (DreamBlueprintSchema, GeneratedStorylinePayload):
+            max_tokens = 1400
+        else:
+            max_tokens = 700
         last_model_id = model_id
 
         for idx, active_provider in enumerate(providers):
@@ -348,14 +357,14 @@ class PeerQuestBedrockClient:
             if not pin_correct:
                 return PeerResponseSchema(
                     message=(
-                        f"Line {line_number} looks solid to me! Take another look at the loop condition "
-                        "and check where an element could be skipped."
+                        f"Line {line_number} is valid code. Click a different line on the left "
+                        "and drop a new Red Pin to unlock Step 2 (Run Test)."
                     ),
                     stance="confident",
                     conviction_pct=conviction_pct,
                     conceded=False,
                     guardrail_note="Guardrail active: wrong line pinned, concession locked.",
-                    follow_up_prompt="Pin the line that controls the loop boundary.",
+                    follow_up_prompt="Click a different line and drop a new Red Pin.",
                 )
             if diagnosis_quality == "sharp":
                 return PeerResponseSchema(
@@ -381,12 +390,20 @@ class PeerQuestBedrockClient:
                 follow_up_prompt="Supply a concrete failing test input.",
             )
 
+        pin_instruction = (
+            "Use stance 'skeptical' and ask the student to choose or run a test input in Step 2 to prove the bug breaks the code."
+            if pin_correct
+            else (
+                f"Use stance 'confident'. Line {line_number} is valid code. "
+                "Do NOT ask the student to choose or run a test input yet. "
+                "Tell the student to click a different code line on the left and drop a new Red Pin first."
+            )
+        )
         system_prompt = (
             PEER_RESPONSE_FIELDS
             + "You are Alex, a confident CS classmate in PeerQuest. "
-            "Use stance 'confident' or 'skeptical'. "
             "Copy required_conviction_pct and required_conceded exactly. "
-            "Ask the student to check their claim with a test. Let them choose the input."
+            + pin_instruction
             + PLAIN_ENGLISH_RULES
         )
         user_prompt = json.dumps(
@@ -623,16 +640,23 @@ class PeerQuestBedrockClient:
         conviction_pct: int,
         counterexample_broken: bool,
         flaw_resolved: bool,
+        note_snippets: Optional[list[str]] = None,
         demo_mode: bool = False,
     ) -> tuple[PeerResponseSchema, str, str]:
-        """Generate Alex's alternative reasoning reply during Screen 3 exercise discussion."""
+        """Generate Alex's alternative reasoning reply during exercise discussion."""
         expected_stance = (
             "convinced"
             if flaw_resolved
             else ("defensive" if counterexample_broken else "confident")
         )
+        clean_student_msg = sanitize_text(student_message, max_length=400)
 
         def fallback() -> PeerResponseSchema:
+            note_hint = (
+                f" Remember this course note: {note_snippets[0][:140]}."
+                if note_snippets
+                else ""
+            )
             if flaw_resolved:
                 return PeerResponseSchema(
                     message="We already fixed my bug and verified it with your test. Run Dream Cycle to unlock the next mission.",
@@ -644,7 +668,10 @@ class PeerQuestBedrockClient:
                 )
             if counterexample_broken:
                 return PeerResponseSchema(
-                    message="Your test broke my output, yet I still worry that changing the loop could cause a new edge error. Explain why your fix stops safely.",
+                    message=(
+                        "Your test broke my output, yet I still worry that changing the loop could cause a new edge error. Explain why your fix stops safely."
+                        + note_hint
+                    )[:590],
                     stance="defensive",
                     conviction_pct=conviction_pct,
                     conceded=False,
@@ -652,7 +679,10 @@ class PeerQuestBedrockClient:
                     follow_up_prompt="Use the pushback step to defend your fix.",
                 )
             return PeerResponseSchema(
-                message="My code looks right to me on normal inputs. Pin the line you distrust and test an input that breaks it.",
+                message=(
+                    "My code looks right to me on normal inputs. Pin the line you distrust and test an input that breaks it."
+                    + note_hint
+                )[:590],
                 stance="confident",
                 conviction_pct=conviction_pct,
                 conceded=False,
@@ -660,24 +690,26 @@ class PeerQuestBedrockClient:
                 follow_up_prompt="Pin a line or run a failing test input.",
             )
 
+        base_prompt = load_prompt("alex_peer")
         system_prompt = (
             PEER_RESPONSE_FIELDS
-            + "You are Alex, a confident CS classmate in PeerQuest discussing your current code. "
-            "Give your own alternative reasoning for why your code seems right, without revealing the answer key. "
+            + base_prompt
+            + " Give your own alternative reasoning for why your code seems right, without revealing the answer key. "
             "Copy required_conviction_pct, required_conceded, and required_stance exactly. "
             "Do not concede unless required_conceded is true."
             + PLAIN_ENGLISH_RULES
         )
-        user_prompt = json.dumps(
-            {
-                "chapter": chapter_title,
-                "code_lines": code_lines,
-                "student_message": student_message[:400],
-                "required_conviction_pct": 0 if flaw_resolved else conviction_pct,
-                "required_conceded": flaw_resolved,
-                "required_stance": expected_stance,
-            }
-        )
+        user_payload: dict[str, Any] = {
+            "chapter": chapter_title,
+            "code_lines": code_lines,
+            "student_message": clean_student_msg,
+            "required_conviction_pct": 0 if flaw_resolved else conviction_pct,
+            "required_conceded": flaw_resolved,
+            "required_stance": expected_stance,
+        }
+        if note_snippets:
+            user_payload["course_note_snippets"] = note_snippets[:2]
+        user_prompt = json.dumps(user_payload)
         resp, ai_source, used_model = self.generate_structured(
             model_id=self.fast_model_id,
             system_prompt=system_prompt,
@@ -707,11 +739,15 @@ class PeerQuestBedrockClient:
         retained_events: list[str],
         active_blind_spots: list[BlindSpotSchema],
         recommended_focus: str,
+        weakness_summary: Optional[list[str]] = None,
+        adaptation_summary: Optional[str] = None,
         demo_mode: bool = False,
     ) -> tuple[DreamBlueprintSchema, str, str]:
         """Run Stage 1-4 Dreamer consolidation and synthesize next chapter blueprint (Nova Pro)."""
         pruned_count = len(pruned_logs)
         retained_count = len(retained_events)
+        compact_weaknesses = list(weakness_summary or [])[:6]
+        adapt_note = (adaptation_summary or "").strip()
 
         def build_stages(synth_summary: str) -> list[DreamStageSchema]:
             return [
@@ -726,9 +762,9 @@ class PeerQuestBedrockClient:
                     name="Gather Signal",
                     status="completed",
                     summary=(
-                        f"Collected {pruned_count + retained_count} total events across "
-                        "seeded history and live verifier logs."
-                    ),
+                        f"Collected {pruned_count + retained_count} total events and "
+                        f"{len(compact_weaknesses)} logged weakness signal(s)."
+                    )[:295],
                 ),
                 DreamStageSchema(
                     stage_number=3,
@@ -748,7 +784,9 @@ class PeerQuestBedrockClient:
             ]
 
         def fallback() -> DreamBlueprintSchema:
-            if outcome_branch == "path_a_mastery":
+            if adapt_note:
+                rationale = adapt_note[:495]
+            elif outcome_branch == "path_a_mastery":
                 rationale = (
                     f"{learner_name} proved the bug with a deterministic counterexample and held firm "
                     f"during pushback. Dreamer unlocks {next_chapter_title} to test index-0 boundary transfer."
@@ -764,6 +802,7 @@ class PeerQuestBedrockClient:
                     f"Dreamer spawns {next_chapter_title} to reinforce evidence-backed explanations."
                 )
 
+            synth_line = adapt_note or f"Synthesized unlock for {next_chapter_title}."
             return DreamBlueprintSchema(
                 schema_version="peerquest.dream.v1",
                 outcome_branch=outcome_branch,  # type: ignore[arg-type]
@@ -771,7 +810,7 @@ class PeerQuestBedrockClient:
                 unlocked_chapter_slug=unlocked_chapter_slug,  # type: ignore[arg-type]
                 next_chapter_title=next_chapter_title,
                 rationale=rationale,
-                stages=build_stages(f"Synthesized unlock for {next_chapter_title}."),
+                stages=build_stages(synth_line),
                 pruned_logs=pruned_logs,
                 active_blind_spots=active_blind_spots,
                 recommended_focus=recommended_focus,
@@ -790,23 +829,26 @@ class PeerQuestBedrockClient:
             "Prune & Resolve Contradictions, Synthesize Next Chapter Blueprint. "
             "Use status 'completed' for every stage and keep each summary under 200 characters. "
             "Copy the outcome, chapter IDs, title, logs, blind spots, and focus exactly as given. "
-            "Use the retained events to explain why this chapter helps. Use only events from the input."
+            "Use the retained events, logged weakness counts, and adaptation_summary to explain why this plan fits."
             + PLAIN_ENGLISH_RULES
         )
-        user_prompt = json.dumps(
-            {
-                "learner_name": learner_name,
-                "current_chapter_title": current_chapter_title,
-                "outcome_branch": outcome_branch,
-                "unlocked_chapter_id": unlocked_chapter_id,
-                "unlocked_chapter_slug": unlocked_chapter_slug,
-                "next_chapter_title": next_chapter_title,
-                "pruned_logs": [item.model_dump() for item in pruned_logs],
-                "retained_events": retained_events[-8:],
-                "active_blind_spots": [item.model_dump() for item in active_blind_spots],
-                "recommended_focus": recommended_focus,
-            }
-        )
+        user_payload: dict[str, Any] = {
+            "learner_name": learner_name,
+            "current_chapter_title": current_chapter_title,
+            "outcome_branch": outcome_branch,
+            "unlocked_chapter_id": unlocked_chapter_id,
+            "unlocked_chapter_slug": unlocked_chapter_slug,
+            "next_chapter_title": next_chapter_title,
+            "pruned_logs": [item.model_dump() for item in pruned_logs],
+            "retained_events": retained_events[-8:],
+            "active_blind_spots": [item.model_dump() for item in active_blind_spots],
+            "recommended_focus": recommended_focus,
+        }
+        if compact_weaknesses:
+            user_payload["weakness_summary"] = compact_weaknesses
+        if adapt_note:
+            user_payload["adaptation_summary"] = adapt_note[:300]
+        user_prompt = json.dumps(user_payload)
         return self.generate_structured(
             model_id=self.primary_model_id,
             system_prompt=system_prompt,
@@ -824,6 +866,7 @@ class PeerQuestBedrockClient:
         passed: bool,
         option_correct: bool,
         matched_concepts: list[str],
+        note_snippets: Optional[list[str]] = None,
         demo_mode: bool = False,
     ) -> tuple[PeerResponseSchema, str, str]:
         """Generate Alex's reply after the student teaches a core concept in Mission 3."""
@@ -845,13 +888,13 @@ class PeerQuestBedrockClient:
                 return PeerResponseSchema(
                     message=(
                         f"Aha! That explanation about {', '.join(matched_concepts[:2]) or concept_title} "
-                        "makes total sense now. I see why the boundary works. Door 3 is open!"
+                        "makes total sense now. I see why the boundary works. Mission complete!"
                     )[:590],
                     stance="convinced",
                     conviction_pct=0,
                     conceded=True,
                     guardrail_note="Concept mastery check passed: Alex understood the rule and why it works.",
-                    follow_up_prompt="Face Dreamer's Boss door in Mission 4.",
+                    follow_up_prompt="Run Dreamer consolidation to schedule your next week.",
                 )
             if not option_correct:
                 return PeerResponseSchema(
@@ -877,24 +920,25 @@ class PeerQuestBedrockClient:
 
         system_prompt = (
             PEER_RESPONSE_FIELDS
-            + "You are Alex, a confused CS classmate asking the student to teach you a core concept. "
-            "Respond to the student's rule choice and explanation in encouraging plain English. "
+            + load_prompt("alex_peer")
+            + " Respond to the student's rule choice and explanation in encouraging plain English. "
             "Copy required_conviction_pct, required_conceded, and required_stance exactly."
             + PLAIN_ENGLISH_RULES
         )
-        user_prompt = json.dumps(
-            {
-                "concept_title": concept_title,
-                "alex_question": alex_question,
-                "student_explanation": student_explanation[:400],
-                "option_correct": option_correct,
-                "concept_passed": passed,
-                "matched_concepts": matched_concepts,
-                "required_conviction_pct": expected_conviction,
-                "required_conceded": expected_conceded,
-                "required_stance": expected_stance,
-            }
-        )
+        user_payload: dict[str, Any] = {
+            "concept_title": concept_title,
+            "alex_question": alex_question,
+            "student_explanation": sanitize_text(student_explanation, max_length=400),
+            "option_correct": option_correct,
+            "concept_passed": passed,
+            "matched_concepts": matched_concepts,
+            "required_conviction_pct": expected_conviction,
+            "required_conceded": expected_conceded,
+            "required_stance": expected_stance,
+        }
+        if note_snippets:
+            user_payload["course_note_snippets"] = note_snippets[:2]
+        user_prompt = json.dumps(user_payload)
         resp, ai_source, used_model = self.generate_structured(
             model_id=self.fast_model_id,
             system_prompt=system_prompt,
@@ -954,12 +998,11 @@ class PeerQuestBedrockClient:
             return GeneratedStorylinePayload(
                 chapter_title=f"{week_label}: {theme}"[:140],
                 storyline_title=theme[:140],
-                monster_name="The Off-by-One Glitch Hound",
+                monster_name="PeerQuest Review",
                 storyline_hook=(
-                    f"The Glitch Hound sealed {week_label} inside {theme}. "
-                    f"Clear all 4 missions on {topic_summary} with Alex to unlock the exit."
+                    f"Practice {topic_summary} across 3 short missions and review your study notes."
                 )[:400],
-                final_escape_message=f"You escaped {theme} and mastered {topic_summary}."[:300],
+                final_escape_message=f"Completed {week_label} and reviewed {topic_summary}."[:300],
                 missions=[
                     StoryMissionPlanSchema(
                         mission_number=idx,
@@ -974,8 +1017,8 @@ class PeerQuestBedrockClient:
             )
 
         system_prompt = (
-            "You are the PeerQuest Adventure Designer. Turn parsed university lecture topics into an exciting "
-            "4-mission escape chapter with a monster chase storyline. Return strictly ONE JSON object matching "
+            load_prompt("exercise_gen")
+            + " Use clear university study copy (no monster chase stories). Return strictly ONE JSON object matching "
             "GeneratedStorylinePayload with keys: chapter_title, storyline_title, monster_name, storyline_hook, "
             "final_escape_message, and missions (exact 4 items). The 4 mission items MUST keep these exact "
             "mission_number, mission_id, and mission_type values in order: "
@@ -1012,3 +1055,195 @@ class PeerQuestBedrockClient:
         ]
         enforced = raw_story.model_copy(update={"missions": normalized_missions})
         return enforced, ai_source, used_model
+
+    def generate_custom_week_puzzles(
+        self,
+        *,
+        week_label: str,
+        requested_theme: str,
+        filename: str,
+        topics: list[str],
+        headings: list[str],
+        exercise_prompts: list[str],
+        slide_excerpt: str,
+        demo_mode: bool = False,
+    ) -> tuple[CustomSlidePuzzlesSchema, str, str]:
+        """Generate slide-grounded Mission 1 Warmup & Mission 3 Teach questions for any topic."""
+        clean_topic = (
+            requested_theme.strip()
+            or (topics[0] if topics else "")
+            or (headings[0] if headings else "")
+            or filename.rsplit(".", 1)[0]
+            or "Course Lecture"
+        )[:76]
+        _COVER_BOILERPLATE = (
+            "grundlagen:",
+            "sommersemester",
+            "wintersemester",
+            "technische universität",
+            "inhaltsverzeichnis",
+            "viktor leis",
+            "allgemeines",
+            "organisation",
+        )
+        clean_headings = [
+            h
+            for h in headings
+            if h and not any(b in h.lower() for b in _COVER_BOILERPLATE)
+        ]
+        focus_points = [t for t in topics[:3] if t] or clean_headings[:4] or [clean_topic]
+        focus_summary = ", ".join(focus_points[:3])[:140]
+
+        def fallback() -> CustomSlidePuzzlesSchema:
+            key_tokens = [
+                tok.lower()
+                for part in (clean_topic, focus_summary)
+                for tok in part.replace(",", " ").split()
+                if len(tok) >= 4
+            ]
+            dedup_kw: list[str] = []
+            for kw in key_tokens + ["rule", "invariant", "condition", "edge", "step"]:
+                if kw not in dedup_kw:
+                    dedup_kw.append(kw)
+                if len(dedup_kw) >= 6:
+                    break
+
+            return CustomSlidePuzzlesSchema(
+                topic_title=clean_topic,
+                week_summary=f"Review {focus_summary} with rule checks and an explanation to Alex."[:215],
+                warmup=CustomWarmupSchema(
+                    prompt=f"Pick the valid rule for {clean_topic}.",
+                    code_or_rule_lines=[
+                        f"# Topic: {clean_topic}",
+                        f"# Focus: {focus_summary}",
+                        "check_slide_rule():",
+                        "    # <-- PICK THE TRUE RULE BELOW",
+                    ],
+                    options=[
+                        PatchConditionOptionSchema(
+                            condition_id="opt_wrong_skip",
+                            code="Skip boundary verification and assume default state holds",
+                        ),
+                        PatchConditionOptionSchema(
+                            condition_id="opt_slide_rule",
+                            code=f"Verify {focus_points[0][:56]} before each step updates state",
+                        ),
+                        PatchConditionOptionSchema(
+                            condition_id="opt_wrong_stop",
+                            code="Return early on the first step without checking edge cases",
+                        ),
+                    ],
+                    correct_option_id="opt_slide_rule",
+                    checks=[
+                        CustomWarmupCheckSchema(
+                            label=f"Base condition on {focus_points[0][:60]}",
+                            expected_rule="Initial state satisfies rule",
+                            pass_note="Maintains precondition cleanly.",
+                            fail_note="Skipped precondition fails initial inputs.",
+                        ),
+                        CustomWarmupCheckSchema(
+                            label=f"Edge case for {clean_topic[:55]}",
+                            expected_rule="Boundary step preserves invariant",
+                            pass_note="Boundary check prevents off-by-one skip.",
+                            fail_note="Early exit misses last boundary element.",
+                        ),
+                        CustomWarmupCheckSchema(
+                            label="Termination and final state",
+                            expected_rule="Loop or recursion terminates cleanly",
+                            pass_note="Progresses strictly toward termination.",
+                            fail_note="State update fails to make progress.",
+                        ),
+                    ],
+                ),
+                teach=CustomTeachSpecSchema(
+                    concept_title=f"{clean_topic}: Core Rule",
+                    alex_question=(
+                        f"In {clean_topic} ({focus_points[0]}), why can't we skip the boundary "
+                        "check to keep the algorithm simpler?"
+                    )[:350],
+                    alex_misconception="Skipping edge checks avoids extra work on normal inputs.",
+                    options=[
+                        TeachOptionSchema(
+                            option_id="c_opt_skip",
+                            label="Skip boundary checks so common cases run faster",
+                        ),
+                        TeachOptionSchema(
+                            option_id="c_opt_valid",
+                            label=f"Enforce the {focus_points[0][:55]} invariant on every step and edge case",
+                        ),
+                        TeachOptionSchema(
+                            option_id="c_opt_guess",
+                            label="Return immediately after processing the first item",
+                        ),
+                    ],
+                    correct_option_id="c_opt_valid",
+                    explanation_prompt=f"Explain in one short sentence why {clean_topic} requires this rule.",
+                    expected_keywords=dedup_kw,
+                    sample_explanation=(
+                        f"In {clean_topic}, checking the {focus_points[0]} invariant prevents "
+                        "wrong results on boundary cases and makes each step terminate."
+                    )[:380],
+                ),
+            )
+
+        system_prompt = (
+            "You create custom university study exercises grounded STRICTLY in the uploaded lecture slide excerpt. "
+            "Translate German slide concepts into clear plain English. Never invent unrelated algorithms if the slides "
+            "cover a different topic (such as course logistics, Big-O runtime, heaps, hashing, trees, or graphs). "
+            "Return strictly ONE JSON object with NO extra keys matching this exact shape: "
+            '{"topic_title":"<=75 chars","week_summary":"<=200 chars",'
+            '"warmup":{"prompt":"<=200 chars","code_or_rule_lines":["line 1","line 2","line 3"],'
+            '"options":[{"condition_id":"opt_1","code":"<=160 chars"},{"condition_id":"opt_2","code":"<=160 chars"},{"condition_id":"opt_3","code":"<=160 chars"}],'
+            '"correct_option_id":"opt_2",'
+            '"checks":[{"label":"<=140 chars","expected_rule":"<=100 chars","pass_note":"<=160 chars","fail_note":"<=160 chars"},'
+            '{"label":"...","expected_rule":"...","pass_note":"...","fail_note":"..."},'
+            '{"label":"...","expected_rule":"...","pass_note":"...","fail_note":"..."}]},'
+            '"teach":{"concept_title":"<=140 chars","alex_question":"<=300 chars","alex_misconception":"<=240 chars",'
+            '"options":[{"option_id":"c_opt_1","label":"<=180 chars"},{"option_id":"c_opt_2","label":"<=180 chars"},{"option_id":"c_opt_3","label":"<=180 chars"}],'
+            '"correct_option_id":"c_opt_2","explanation_prompt":"<=200 chars",'
+            '"expected_keywords":["kw1","kw2","kw3","kw4"],"sample_explanation":"<=320 chars"}}. '
+            "Rules: warmup.options has exactly 3 items; warmup.checks has exactly 3 items; warmup.code_or_rule_lines has 3 to 6 short lines; "
+            "teach.options has exactly 3 items; teach.expected_keywords has 3 to 6 lowercase words that appear in sample_explanation; "
+            "correct_option_id must match one option ID in its section."
+            + PLAIN_ENGLISH_RULES
+        )
+        user_prompt = json.dumps(
+            {
+                "week_label": week_label,
+                "requested_theme": requested_theme or "(auto-detect from slides)",
+                "filename": filename,
+                "topics": topics[:6],
+                "headings": headings[:8],
+                "exercise_prompts": exercise_prompts[:4],
+                "slide_excerpt": sanitize_text(slide_excerpt, max_length=4500),
+            }
+        )
+        puzzles, ai_source, used_model = self.generate_structured(
+            model_id=self.primary_model_id,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            schema_cls=CustomSlidePuzzlesSchema,
+            fallback_factory=fallback,
+            demo_mode=demo_mode,
+        )
+
+        # Normalize IDs defensively in case an LLM returned mismatched correct_option_id.
+        warmup_ids = {opt.condition_id for opt in puzzles.warmup.options}
+        if puzzles.warmup.correct_option_id not in warmup_ids and puzzles.warmup.options:
+            puzzles = puzzles.model_copy(
+                update={
+                    "warmup": puzzles.warmup.model_copy(
+                        update={"correct_option_id": puzzles.warmup.options[0].condition_id}
+                    )
+                }
+            )
+        teach_ids = {opt.option_id for opt in puzzles.teach.options}
+        if puzzles.teach.correct_option_id not in teach_ids and puzzles.teach.options:
+            puzzles = puzzles.model_copy(
+                update={
+                    "teach": puzzles.teach.model_copy(
+                        update={"correct_option_id": puzzles.teach.options[0].option_id}
+                    )
+                }
+            )
+        return puzzles, ai_source, used_model

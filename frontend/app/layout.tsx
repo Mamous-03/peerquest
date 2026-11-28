@@ -1,20 +1,12 @@
 import type { Metadata, Viewport } from "next";
-import { Atkinson_Hyperlegible, Fraunces, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
-import { AppFrame } from "@/components/AppFrame";
+import { JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
+import { AppShell } from "@/components/AppShell";
 import { PeerQuestProvider } from "@/lib/peerquest";
-import { SessionProvider } from "@/lib/session";
 import "./globals.css";
-import "./nova.css";
 
-const display = Fraunces({
+const sans = Plus_Jakarta_Sans({
   subsets: ["latin"],
-  variable: "--font-display",
-  display: "swap",
-});
-
-const sans = Atkinson_Hyperlegible({
-  subsets: ["latin"],
-  weight: ["400", "700"],
+  weight: ["400", "500", "600", "700", "800"],
   variable: "--font-sans",
   display: "swap",
 });
@@ -26,35 +18,25 @@ const mono = JetBrains_Mono({
   display: "swap",
 });
 
-const nova = Plus_Jakarta_Sans({
-  subsets: ["latin"],
-  variable: "--font-nova",
-  display: "swap",
-});
-
 export const metadata: Metadata = {
-  title: "PeerQuest · Escape the Glitch Vault",
-  description: "TUM IN0007 algorithms adventure with deterministic Python verification, AI peer Alex, and Dreamer memory consolidation.",
+  title: "PeerQuest · Simple Study Companion",
+  description:
+    "Audit buggy code, prove failures with real Python tests, and defend loop rules against an AI classmate.",
 };
 
 export const viewport: Viewport = {
-  themeColor: "#07060f",
+  themeColor: "#f7fafc",
   width: "device-width",
   initialScale: 1,
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${display.variable} ${sans.variable} ${mono.variable} ${nova.variable}`}>
-      <body className="is-nova">
-        <a className="skip" href="#content">
-          Skip to content
-        </a>
-        <SessionProvider>
-          <PeerQuestProvider>
-            <AppFrame>{children}</AppFrame>
-          </PeerQuestProvider>
-        </SessionProvider>
+    <html lang="en" className={`${sans.variable} ${mono.variable}`}>
+      <body>
+        <PeerQuestProvider>
+          <AppShell>{children}</AppShell>
+        </PeerQuestProvider>
       </body>
     </html>
   );

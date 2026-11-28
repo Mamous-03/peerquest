@@ -103,6 +103,7 @@ class PeerQuestStore:
         self._mem_dreams: dict[str, list[dict[str, Any]]] = {}
         self._mem_notes: dict[str, list[dict[str, Any]]] = {}
         self._mem_generated_chapters: dict[str, list[dict[str, Any]]] = {}
+        self._mem_traces: dict[str, list[dict[str, Any]]] = {}
 
         self._table: Optional[Any] = None
         self._s3: Optional[Any] = None
@@ -215,6 +216,9 @@ class PeerQuestStore:
             "mission_mistakes": [],
             "escaped_vault": False,
             "boss_chapter_id": None,
+            "week_progress": {},
+            "weakness_logs": [],
+            "week_adaptations": {},
             "updated_at_utc": utc_now_iso(),
         }
 
@@ -443,20 +447,67 @@ class PeerQuestStore:
         return deepcopy(mem_items)
 
     # ------------------------------------------------------------------
+    # Agent Traces (pk="LEARNER#<learner_id>", sk="TRACE#<iso>#<id>")
+    # ------------------------------------------------------------------
+
+    def append_agent_trace(self, learner_id: str, trace_data: dict[str, Any]) -> None:
+        """Persist one Reply Agent Orchestrator trace entry in memory and DynamoDB."""
+        payload = deepcopy(trace_data)
+        traces = self._mem_traces.setdefault(learner_id, [])
+        traces.append(deepcopy(payload))
+        if len(traces) > 50:
+            self._mem_traces[learner_id] = traces[-50:]
+
+        if self.storage_mode == "dynamodb" and self._table is not None:
+            try:
+                ddb_item = {
+                    "pk": f"LEARNER#{learner_id}",
+                    "sk": f"TRACE#{payload['timestamp_utc']}#{payload['trace_id']}",
+                    **payload,
+                }
+                self._table.put_item(Item=_to_ddb(ddb_item))
+            except (BotoCoreError, ClientError) as exc:
+                self._fallback_ddb_to_memory("append_agent_trace", exc)
+
+    def list_agent_traces(
+        self, learner_id: str, limit: int = 25
+    ) -> list[dict[str, Any]]:
+        """List recent Reply Agent Orchestrator traces newest-first for a learner."""
+        if self.storage_mode == "dynamodb" and self._table is not None:
+            try:
+                resp = self._table.query(
+                    KeyConditionExpression=Key("pk").eq(f"LEARNER#{learner_id}")
+                    & Key("sk").begins_with("TRACE#"),
+                    ScanIndexForward=False,
+                    Limit=limit,
+                )
+                return [_strip_keys(item) for item in resp.get("Items", [])]
+            except (BotoCoreError, ClientError) as exc:
+                self._fallback_ddb_to_memory("list_agent_traces", exc)
+
+        mem_items = sorted(
+            self._mem_traces.get(learner_id, []),
+            key=lambda item: item["timestamp_utc"],
+            reverse=True,
+        )[:limit]
+        return deepcopy(mem_items)
+
+    # ------------------------------------------------------------------
     # Demo Reset
     # ------------------------------------------------------------------
 
     def reset_learner_profile(
         self, learner_id: str, initial_mastery: dict[str, int]
     ) -> tuple[dict[str, Any], int, int]:
-        """Restore initial learner profile and clear Dreamer history, generated chapters, and sessions."""
+        """Restore initial learner profile and clear Dreamer history, generated chapters, traces, and sessions."""
         cleared_mem_dreams = len(self._mem_dreams.pop(learner_id, []))
         self._mem_generated_chapters.pop(learner_id, None)
+        self._mem_traces.pop(learner_id, None)
         cleared_ddb_dreams = 0
 
         if self.storage_mode == "dynamodb" and self._table is not None:
             try:
-                for sk_prefix in ("DREAM#", "GENCHAPTER#"):
+                for sk_prefix in ("DREAM#", "GENCHAPTER#", "TRACE#"):
                     query_kwargs: dict[str, Any] = {
                         "KeyConditionExpression": Key("pk").eq(f"LEARNER#{learner_id}")
                         & Key("sk").begins_with(sk_prefix),

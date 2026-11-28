@@ -23,6 +23,12 @@ Start-Process powershell -WorkingDirectory $RepoRoot -ArgumentList @(
     "& '$BackendPython' -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000"
 )
 
+$NextDir = Join-Path $FrontendDir ".next"
+if (Test-Path (Join-Path $NextDir "BUILD_ID")) {
+    Write-Host "Clearing production .next cache before starting dev server..."
+    Remove-Item -Recurse -Force $NextDir
+}
+
 Write-Host "Starting PeerQuest Next.js Frontend on http://localhost:3000 ..."
 Start-Process powershell -WorkingDirectory $FrontendDir -ArgumentList @(
     "-NoExit",

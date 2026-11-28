@@ -66,6 +66,39 @@ class BlindSpotSchema(BaseModel):
     evidence: str = Field(min_length=5, max_length=300)
 
 
+class WeaknessLogEntrySchema(BaseModel):
+    """Persistent mistake log entry tracked across missions even after passing."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    week_id: str = Field(min_length=1, max_length=64)
+    mission_key: Literal["m1", "m2", "m3", "m4_drill"]
+    weakness_code: str = Field(min_length=2, max_length=64)
+    label: str = Field(min_length=2, max_length=120)
+    count: int = Field(ge=1)
+    cycle_count: int = Field(ge=0)
+    passed_mission: bool = False
+    last_detail: str = Field(min_length=1, max_length=300)
+    last_seen_utc: str = Field(min_length=10, max_length=64)
+
+
+class DreamAdaptationSchema(BaseModel):
+    """Adaptive Dreamer action taken from logged week mistakes."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    action: Literal["none", "add_alex_drill", "regenerate_week"]
+    week_id: str = Field(min_length=1, max_length=64)
+    target_chapter_id: str = Field(min_length=1, max_length=64)
+    target_algorithm: str = Field(min_length=1, max_length=64)
+    targeted_weakness_code: Optional[str] = None
+    targeted_weakness_label: Optional[str] = None
+    total_mistakes_considered: int = Field(ge=0)
+    regenerated_round: int = Field(default=0, ge=0)
+    pending_regeneration: bool = False
+    reason: str = Field(min_length=5, max_length=400)
+
+
 class DreamBlueprintSchema(BaseModel):
     """Structured Dreamer consolidation result and Chapter 2 unlock blueprint."""
 
@@ -82,12 +115,28 @@ class DreamBlueprintSchema(BaseModel):
         "chapter_2a_insertion_sort",
         "chapter_2b_pushback_drill",
         "chapter_bst_locate",
+        "chapter_week6_min_heap",
+        "chapter_week8_linear_probing",
+        "chapter_week6_drill_sift_up",
+        "chapter_week6_drill_leaf_bound",
+        "chapter_week7_drill_leaf",
+        "chapter_week7_drill_split",
+        "chapter_week8_drill_wrap",
+        "chapter_week8_drill_steps",
     ]
     unlocked_chapter_slug: Literal[
         "binary_search_vault",
         "insertion_sort_gate",
         "pushback_drill",
         "bst_locate_vault",
+        "min_heap_vault",
+        "linear_probing_vault",
+        "min_heap_sift_up_drill",
+        "min_heap_leaf_drill",
+        "bst_locate_leaf_drill",
+        "bst_locate_split_drill",
+        "linear_probing_wrap_drill",
+        "linear_probing_steps_drill",
     ]
     next_chapter_title: str = Field(min_length=3, max_length=160)
     rationale: str = Field(min_length=5, max_length=500)
@@ -328,6 +377,8 @@ class StartSessionRequest(BaseModel):
         min_length=1,
         max_length=64,
     )
+    week_id: Optional[str] = Field(default=None, max_length=64)
+    mission_key: Optional[Literal["m2", "m4_drill"]] = None
 
 
 class StartSessionResponse(BaseModel):
@@ -466,6 +517,8 @@ class DreamResponse(BaseModel):
     blueprint: DreamBlueprintSchema
     unlocked_chapter: PublicChapterSchema
     cross_mission_mistakes: list[str] = Field(default_factory=list)
+    weakness_logs: list[WeaknessLogEntrySchema] = Field(default_factory=list)
+    adaptation: Optional[DreamAdaptationSchema] = None
     monster_distance: int = Field(default=65, ge=0, le=100)
     ai_source: Literal["bedrock", "openrouter", "demo_fallback"]
     model_id: str
@@ -525,6 +578,7 @@ class LearnerProgressResponse(BaseModel):
     total_hints_used: int = Field(ge=0)
     pushback_outcomes: dict[str, int]
     recent_dreams: list[DreamHistoryItemSchema]
+    weakness_logs: list[WeaknessLogEntrySchema] = Field(default_factory=list)
     updated_at_utc: str = Field(min_length=10, max_length=64)
 
 
@@ -883,6 +937,7 @@ class TeachMissionRequest(BaseModel):
     learner_id: str = Field(default="student_a", min_length=1, max_length=64)
     mission_id: str = Field(default="mission_3_teach_alex", min_length=1, max_length=64)
     chapter_id: str = Field(default="chapter_1_binary_search", min_length=1, max_length=64)
+    week_id: Optional[str] = Field(default=None, max_length=64)
     selected_option_id: str = Field(min_length=1, max_length=40)
     student_explanation: str = Field(min_length=5, max_length=600)
     demo_mode: StrictBool = False
@@ -952,6 +1007,55 @@ class ParsedDocumentSummarySchema(BaseModel):
     matched_algorithm: str = Field(min_length=1, max_length=64)
 
 
+class CustomWarmupCheckSchema(BaseModel):
+    """One conceptual/trace check card shown for a custom slide warmup."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    label: str = Field(min_length=3, max_length=160)
+    expected_rule: str = Field(min_length=2, max_length=120)
+    pass_note: str = Field(min_length=3, max_length=180)
+    fail_note: str = Field(min_length=3, max_length=180)
+
+
+class CustomWarmupSchema(BaseModel):
+    """LLM-generated or topic-derived Mission 1 Warmup check for arbitrary slides."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    prompt: str = Field(min_length=5, max_length=240)
+    code_or_rule_lines: list[str] = Field(min_length=2, max_length=12)
+    options: list[PatchConditionOptionSchema] = Field(min_length=3, max_length=3)
+    correct_option_id: str = Field(min_length=1, max_length=40)
+    checks: list[CustomWarmupCheckSchema] = Field(min_length=3, max_length=3)
+
+
+class CustomTeachSpecSchema(BaseModel):
+    """LLM-generated or topic-derived Mission 3 Teach Alex puzzle for arbitrary slides."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    concept_title: str = Field(min_length=3, max_length=160)
+    alex_question: str = Field(min_length=10, max_length=360)
+    alex_misconception: str = Field(min_length=5, max_length=280)
+    options: list[TeachOptionSchema] = Field(min_length=3, max_length=3)
+    correct_option_id: str = Field(min_length=1, max_length=40)
+    explanation_prompt: str = Field(min_length=5, max_length=240)
+    expected_keywords: list[str] = Field(min_length=2, max_length=8)
+    sample_explanation: str = Field(min_length=15, max_length=400)
+
+
+class CustomSlidePuzzlesSchema(BaseModel):
+    """Bundle returned by exercise_gen for any uploaded slide deck."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    topic_title: str = Field(min_length=2, max_length=80)
+    week_summary: str = Field(min_length=8, max_length=220)
+    warmup: CustomWarmupSchema
+    teach: CustomTeachSpecSchema
+
+
 class GeneratedChapterRecordSchema(BaseModel):
     """Persisted storyline chapter generated from uploaded lecture slides and sheet."""
 
@@ -971,6 +1075,8 @@ class GeneratedChapterRecordSchema(BaseModel):
     trace_puzzle: TracePuzzleSchema
     patch_puzzle: PatchPuzzleSchema
     teach_puzzle: Optional[TeachPuzzleSchema] = None
+    custom_warmup: Optional[CustomWarmupSchema] = None
+    custom_teach: Optional[CustomTeachSpecSchema] = None
 
 
 class GeneratedChaptersListResponse(BaseModel):
@@ -985,3 +1091,162 @@ class GeneratedChaptersListResponse(BaseModel):
 
 RoadmapMissionSchema.model_rebuild()
 LearnerRoadmapResponse.model_rebuild()
+
+
+# ---------------------------------------------------------------------------
+# Simplified 3-Mission Weeks, Note RAG Search & Reply Agent Trace Schemas
+# ---------------------------------------------------------------------------
+
+
+class SimpleMissionSchema(BaseModel):
+    """One simplified mission card inside a 3-mission or 4-mission adaptive course week."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    mission_number: int = Field(ge=1, le=4)
+    mission_key: Literal["m1", "m2", "m3", "m4_drill"]
+    kind: Literal["warmup", "bug_hunt", "teach_dream", "weakness_drill"]
+    title: str = Field(min_length=2, max_length=120)
+    summary: str = Field(min_length=4, max_length=240)
+    tool_label: str = Field(min_length=2, max_length=64)
+    completed: bool
+    chapter_id: str = Field(min_length=1, max_length=64)
+    algorithm: str = Field(min_length=1, max_length=64)
+
+
+class SimpleWeekSchema(BaseModel):
+    """One simplified week shown directly on the home grid with 3 or 4 missions."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    week_id: str = Field(min_length=1, max_length=64)
+    week_number: int = Field(ge=1)
+    title: str = Field(min_length=2, max_length=120)
+    topic: str = Field(min_length=2, max_length=80)
+    summary: str = Field(min_length=4, max_length=220)
+    algorithm: str = Field(min_length=1, max_length=64)
+    chapter_id: str = Field(min_length=1, max_length=64)
+    completed_count: int = Field(ge=0, le=4)
+    total_missions: int = Field(default=3, ge=3, le=4)
+    is_custom: bool = False
+    is_custom_warmup: bool = False
+    regeneration_count: int = Field(default=0, ge=0)
+    pending_regeneration: bool = False
+    adaptation_mode: Literal["none", "add_alex_drill", "regenerate_week"] = "none"
+    weakness_focus_note: Optional[str] = None
+    week_weaknesses: list[WeaknessLogEntrySchema] = Field(default_factory=list)
+    demo_teach_option_id: Optional[str] = None
+    demo_teach_sample: Optional[str] = None
+    missions: list[SimpleMissionSchema] = Field(min_length=3, max_length=4)
+    warmup_prompt: str = Field(min_length=3, max_length=240)
+    warmup_code_lines: list[str]
+    warmup_options: list[PatchConditionOptionSchema]
+    warmup_tests: list[str]
+    teach_puzzle: TeachPuzzleSchema
+
+
+class WeeksOverviewResponse(BaseModel):
+    """All course weeks shown on Screen 1 with per-week 3-mission progress."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    course: str = Field(min_length=2, max_length=160)
+    learner: LearnerProfileSummarySchema
+    storage_mode: Literal["dynamodb", "memory"]
+    s3_ready: bool
+    weeks: list[SimpleWeekSchema]
+    recommended_week_id: str = Field(min_length=1, max_length=64)
+    updated_at_utc: str = Field(min_length=10, max_length=64)
+
+
+class WarmupSubmitRequest(BaseModel):
+    """Submission for Mission 1 (Warmup rule check) on a specific week."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    learner_id: str = Field(default="student_a", min_length=1, max_length=64)
+    selected_condition_id: str = Field(min_length=1, max_length=64)
+
+
+class WarmupSubmitResponse(BaseModel):
+    """Deterministic Python test result for Mission 1 Warmup."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    week_id: str
+    passed: bool
+    test_results: list[PatchTestCaseResult]
+    feedback: str
+    completed_missions: list[str]
+    trace_id: str
+
+
+class RegenerateWeekRequest(BaseModel):
+    """Request to confirm and apply Dreamer week regeneration."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    learner_id: str = Field(default="student_a", min_length=1, max_length=64)
+
+
+class RegenerateWeekResponse(BaseModel):
+    """Result after resetting a week and regenerating all 3 missions around logged weaknesses."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    week_id: str
+    regenerated_round: int = Field(ge=1)
+    chapter_id: str
+    algorithm: str
+    targeted_weakness_label: str
+    message: str
+
+
+class NoteSearchMatchSchema(BaseModel):
+    """One matched note snippet returned by the search_notes RAG tool."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    note_id: str
+    title: str
+    topic: Optional[str] = None
+    snippet: str
+    score: int = Field(ge=0)
+
+
+class NoteSearchResponse(BaseModel):
+    """Results from searching a learner's stored lecture notes."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    learner_id: str
+    query: str
+    matches: list[NoteSearchMatchSchema]
+
+
+class AgentTraceEntrySchema(BaseModel):
+    """One logged step of the Reply Agent Orchestrator (plan -> act -> observe)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    trace_id: str = Field(min_length=1, max_length=64)
+    timestamp_utc: str = Field(min_length=10, max_length=64)
+    learner_id: str = Field(min_length=1, max_length=64)
+    action: str = Field(min_length=2, max_length=64)
+    plan: str = Field(min_length=3, max_length=240)
+    tool_used: str = Field(min_length=2, max_length=80)
+    guardrail_triggered: bool
+    outcome: str = Field(min_length=3, max_length=240)
+    step_count: int = Field(ge=1, le=20)
+    step_budget: int = Field(ge=1, le=20)
+
+
+class AgentTracesResponse(BaseModel):
+    """Observability payload exposing Reply tools, prompts, and recent traces."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    learner_id: str
+    tools: list[dict[str, str]]
+    prompts: list[str]
+    traces: list[AgentTraceEntrySchema]

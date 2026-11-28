@@ -22,6 +22,135 @@ export interface HealthResponse {
   openrouter_model: string;
 }
 
+export interface LearnerProfileSummary {
+  learner_id: string;
+  display_name: string;
+  role_label: string;
+  description: string;
+  recommended_path: "hold_firm" | "fold_to_peer";
+  initial_mastery: Record<string, number>;
+}
+
+export interface PatchConditionOption {
+  condition_id: string;
+  code: string;
+}
+
+export interface PatchTestCaseResult {
+  label: string;
+  passed: boolean;
+  actual_text: string;
+  expected_text: string;
+}
+
+export interface TeachOption {
+  option_id: string;
+  label: string;
+}
+
+export interface TeachPuzzle {
+  mission_id: string;
+  algorithm: string;
+  concept_title: string;
+  alex_question: string;
+  alex_misconception: string;
+  options: TeachOption[];
+  explanation_prompt: string;
+  min_explanation_chars: number;
+}
+
+export interface WeaknessLogEntry {
+  week_id: string;
+  mission_key: "m1" | "m2" | "m3" | "m4_drill";
+  weakness_code: string;
+  label: string;
+  count: number;
+  cycle_count: number;
+  passed_mission: boolean;
+  last_detail: string;
+  last_seen_utc: string;
+}
+
+export interface DreamAdaptation {
+  action: "none" | "add_alex_drill" | "regenerate_week";
+  week_id: string;
+  target_chapter_id: string;
+  target_algorithm: string;
+  targeted_weakness_code?: string | null;
+  targeted_weakness_label?: string | null;
+  total_mistakes_considered: number;
+  regenerated_round: number;
+  pending_regeneration?: boolean;
+  reason: string;
+}
+
+export interface SimpleMission {
+  mission_number: number;
+  mission_key: "m1" | "m2" | "m3" | "m4_drill";
+  kind: "warmup" | "bug_hunt" | "teach_dream" | "weakness_drill";
+  title: string;
+  summary: string;
+  tool_label: string;
+  completed: boolean;
+  chapter_id: string;
+  algorithm: string;
+}
+
+export interface SimpleWeek {
+  week_id: string;
+  week_number: number;
+  title: string;
+  topic: string;
+  summary: string;
+  algorithm: string;
+  chapter_id: string;
+  completed_count: number;
+  total_missions: number;
+  is_custom: boolean;
+  is_custom_warmup?: boolean;
+  regeneration_count?: number;
+  pending_regeneration?: boolean;
+  adaptation_mode?: "none" | "add_alex_drill" | "regenerate_week";
+  weakness_focus_note?: string | null;
+  week_weaknesses?: WeaknessLogEntry[];
+  demo_teach_option_id?: string | null;
+  demo_teach_sample?: string | null;
+  missions: SimpleMission[];
+  warmup_prompt: string;
+  warmup_code_lines: string[];
+  warmup_options: PatchConditionOption[];
+  warmup_tests: string[];
+  teach_puzzle: TeachPuzzle;
+}
+
+export interface WeeksOverviewResponse {
+  course: string;
+  learner: LearnerProfileSummary;
+  storage_mode: "dynamodb" | "memory";
+  s3_ready: boolean;
+  weeks: SimpleWeek[];
+  recommended_week_id: string;
+  updated_at_utc: string;
+}
+
+export interface WarmupSubmitResponse {
+  week_id: string;
+  passed: boolean;
+  test_results: PatchTestCaseResult[];
+  feedback: string;
+  completed_missions: string[];
+  trace_id: string;
+}
+
+export interface RegenerateWeekResponse {
+  week_id: string;
+  regenerated_round: number;
+  chapter_id: string;
+  algorithm: string;
+  targeted_weakness_label: string;
+  message: string;
+}
+
 export interface PresetCase {
   label: string;
   array: number[];
@@ -55,127 +184,6 @@ export interface PublicChapter {
   mission_number: number;
 }
 
-export interface LearnerProfileSummary {
-  learner_id: string;
-  display_name: string;
-  role_label: string;
-  description: string;
-  recommended_path: "hold_firm" | "fold_to_peer";
-  initial_mastery: Record<string, number>;
-}
-
-export interface ChaptersResponse {
-  schema_version: string;
-  course: string;
-  chapters: PublicChapter[];
-  demo_profiles: LearnerProfileSummary[];
-}
-
-export interface TraceStepPrompt {
-  step_number: number;
-  prompt: string;
-  hint: string;
-}
-
-export interface TracePuzzle {
-  mission_id: string;
-  algorithm: string;
-  array: number[];
-  target: number;
-  code_lines: string[];
-  expected_step_count: number;
-  steps: TraceStepPrompt[];
-}
-
-export interface TraceStepSubmission {
-  left: number;
-  right: number;
-  mid: number;
-  next_action: "go_right" | "go_left" | "found" | "not_found";
-}
-
-export interface TraceStepResult {
-  step_number: number;
-  correct: boolean;
-  expected_left: number;
-  expected_right: number;
-  expected_mid: number;
-  expected_action: string;
-  feedback: string;
-}
-
-export interface TraceMissionResponse {
-  learner_id: string;
-  mission_id: string;
-  passed: boolean;
-  correct_count: number;
-  total_steps: number;
-  step_results: TraceStepResult[];
-  mistakes_logged: string[];
-  monster_distance: number;
-  unlocked_missions: string[];
-  completed_missions: string[];
-  next_mission_id?: string | null;
-  story_feedback: string;
-}
-
-export interface PatchBlock {
-  block_id: string;
-  code: string;
-}
-
-export interface PatchConditionOption {
-  condition_id: string;
-  code: string;
-}
-
-export interface PatchPuzzle {
-  mission_id: string;
-  algorithm: string;
-  prompt: string;
-  blocks: PatchBlock[];
-  condition_options: PatchConditionOption[];
-  test_case_descriptions: string[];
-}
-
-export interface PatchTestCaseResult {
-  label: string;
-  passed: boolean;
-  actual_text: string;
-  expected_text: string;
-}
-
-export interface PatchMissionResponse {
-  learner_id: string;
-  mission_id: string;
-  passed: boolean;
-  order_correct: boolean;
-  condition_correct: boolean;
-  test_results: PatchTestCaseResult[];
-  mistakes_logged: string[];
-  monster_distance: number;
-  unlocked_missions: string[];
-  completed_missions: string[];
-  next_mission_id?: string | null;
-  story_feedback: string;
-}
-
-export interface TeachOption {
-  option_id: string;
-  label: string;
-}
-
-export interface TeachPuzzle {
-  mission_id: string;
-  algorithm: string;
-  concept_title: string;
-  alex_question: string;
-  alex_misconception: string;
-  options: TeachOption[];
-  explanation_prompt: string;
-  min_explanation_chars: number;
-}
-
 export interface PeerResponse {
   message: string;
   stance: "confident" | "skeptical" | "defensive" | "convinced" | "reinforced_bug";
@@ -183,48 +191,6 @@ export interface PeerResponse {
   conceded: boolean;
   guardrail_note: string;
   follow_up_prompt?: string | null;
-}
-
-export interface DreamerFlawChoice {
-  next_chapter_id: string;
-  next_chapter_slug: string;
-  next_chapter_title: string;
-  chosen_flaw_focus: string;
-  reason: string;
-  based_on_mistakes: string[];
-  source: "dreamer_history" | "cross_mission_mistakes" | "initial_profile";
-}
-
-export interface TeachMissionResponse {
-  learner_id: string;
-  mission_id: string;
-  passed: boolean;
-  option_correct: boolean;
-  explanation_clear: boolean;
-  matched_concepts: string[];
-  mistakes_logged: string[];
-  monster_distance: number;
-  unlocked_missions: string[];
-  completed_missions: string[];
-  next_mission_id?: string | null;
-  dreamer_flaw_choice?: DreamerFlawChoice | null;
-  peer_response: PeerResponse;
-  ai_source: "bedrock" | "openrouter" | "demo_fallback";
-  model_id: string;
-  story_feedback: string;
-}
-
-export interface SignalItem {
-  status: string;
-  tone: "neutral" | "info" | "warn" | "danger" | "success";
-  note: string;
-}
-
-export interface WeaknessSignals {
-  step_detection: SignalItem;
-  root_diagnosis: SignalItem;
-  verifier_proof: SignalItem;
-  pushback_defense: SignalItem;
 }
 
 export interface SessionState {
@@ -246,20 +212,7 @@ export interface SessionState {
   hints_revealed: number;
   blind_spots: string[];
   mastery: Record<string, number>;
-  signals: WeaknessSignals;
   code_lines: string[];
-}
-
-export interface StepLogEntry {
-  log_id: string;
-  timestamp_utc: string;
-  session_id: string;
-  chapter_id: string;
-  step_stage: number;
-  event_type: string;
-  summary: string;
-  guardrail_enforced: boolean;
-  details: Record<string, unknown>;
 }
 
 export interface VerifierResult {
@@ -269,8 +222,6 @@ export interface VerifierResult {
   input_array: number[];
   target?: number | null;
   run_fixed_version: boolean;
-  actual_output?: unknown;
-  reference_output?: unknown;
   actual_text: string;
   expected_text: string;
   passed_buggy_code: boolean;
@@ -289,19 +240,18 @@ export interface PushbackOption {
   sample_reply: string;
 }
 
+export interface HintStep {
+  step: number;
+  kind: "narrow_lines" | "failing_test_hint" | "concept_card";
+  title: string;
+  text: string;
+}
+
 export interface StartSessionResponse {
   session: SessionState;
   chapter: PublicChapter;
   learner: LearnerProfileSummary;
   alex_message: string;
-  step_log: StepLogEntry;
-}
-
-export interface SessionDetailResponse {
-  session: SessionState;
-  chapter: PublicChapter;
-  learner: LearnerProfileSummary;
-  step_logs: StepLogEntry[];
 }
 
 export interface PinResponse {
@@ -310,9 +260,6 @@ export interface PinResponse {
   diagnosis_quality: "sharp" | "vague" | "wrong_line";
   concept_tool_matched: boolean;
   peer_response: PeerResponse;
-  ai_source: "bedrock" | "openrouter" | "demo_fallback";
-  model_id: string;
-  step_log: StepLogEntry;
 }
 
 export interface VerifyResponse {
@@ -323,9 +270,6 @@ export interface VerifyResponse {
   pushback_excuse?: string | null;
   pushback_options: PushbackOption[];
   peer_response: PeerResponse;
-  ai_source: "bedrock" | "openrouter" | "demo_fallback";
-  model_id: string;
-  step_log: StepLogEntry;
 }
 
 export interface PushbackResponse {
@@ -336,16 +280,6 @@ export interface PushbackResponse {
   blind_spot_logged?: string | null;
   recheck_result?: VerifierResult | null;
   peer_response: PeerResponse;
-  ai_source: "bedrock" | "openrouter" | "demo_fallback";
-  model_id: string;
-  step_log: StepLogEntry;
-}
-
-export interface HintStep {
-  step: number;
-  kind: "narrow_lines" | "failing_test_hint" | "concept_card";
-  title: string;
-  text: string;
 }
 
 export interface HintResponse {
@@ -353,15 +287,18 @@ export interface HintResponse {
   hint: HintStep;
   revealed_hints: HintStep[];
   hints_remaining: number;
-  step_log: StepLogEntry;
 }
 
-export interface PeerChatResponse {
-  session: SessionState;
+export interface TeachMissionResponse {
+  learner_id: string;
+  mission_id: string;
+  passed: boolean;
+  option_correct: boolean;
+  explanation_clear: boolean;
+  matched_concepts: string[];
+  mistakes_logged: string[];
   peer_response: PeerResponse;
-  ai_source: "bedrock" | "openrouter" | "demo_fallback";
-  model_id: string;
-  step_log: StepLogEntry;
+  story_feedback: string;
 }
 
 export interface DreamStage {
@@ -404,105 +341,8 @@ export interface DreamResponse {
   retained_log_count: number;
   blueprint: DreamBlueprint;
   unlocked_chapter: PublicChapter;
-  cross_mission_mistakes: string[];
-  monster_distance: number;
-  ai_source: "bedrock" | "openrouter" | "demo_fallback";
-  model_id: string;
-  step_log: StepLogEntry;
-}
-
-export interface RoadmapMission {
-  mission_id: string;
-  mission_type: "trace" | "patch" | "teach_alex" | "dreamer_boss";
-  chapter_id: string;
-  slug: string;
-  mission_number: number;
-  title: string;
-  room_name: string;
-  difficulty: string;
-  status: "unlocked" | "completed" | "locked";
-  locked: boolean;
-  unlock_condition: string;
-  story_beat: string;
-  mission_brief?: string | null;
-  practical_example?: string | null;
-  flaw_focus: string;
-  trace_puzzle?: TracePuzzle | null;
-  patch_puzzle?: PatchPuzzle | null;
-  teach_puzzle?: TeachPuzzle | null;
-}
-
-export interface RoadmapWeek {
-  week_number: number;
-  title: string;
-  subtitle: string;
-  status: "unlocked" | "completed" | "locked";
-  locked: boolean;
-  coming_soon: boolean;
-  missions: RoadmapMission[];
-}
-
-export interface StoryMissionPlan {
-  mission_number: number;
-  mission_id: string;
-  mission_type: "trace" | "patch" | "teach_alex" | "dreamer_boss";
-  title: string;
-  story_beat: string;
-  objective: string;
-}
-
-export interface GeneratedStoryline {
-  chapter_title: string;
-  storyline_title: string;
-  monster_name: string;
-  storyline_hook: string;
-  final_escape_message: string;
-  missions: StoryMissionPlan[];
-}
-
-export interface ParsedDocumentSummary {
-  slides_filename: string;
-  exercise_filename?: string | null;
-  slide_count: number;
-  total_words: number;
-  extracted_topics: string[];
-  extracted_code_snippets: string[];
-  extracted_exercises: string[];
-  matched_algorithm: string;
-}
-
-export interface GeneratedChapterRecord {
-  chapter_id: string;
-  learner_id: string;
-  week_label: string;
-  theme: string;
-  created_at_utc: string;
-  storage_backend: "s3" | "memory";
-  s3_key?: string | null;
-  ai_source: "bedrock" | "openrouter" | "demo_fallback";
-  model_id: string;
-  parsed_summary: ParsedDocumentSummary;
-  storyline: GeneratedStoryline;
-  trace_puzzle: TracePuzzle;
-  patch_puzzle: PatchPuzzle;
-  teach_puzzle?: TeachPuzzle | null;
-}
-
-export interface LearnerRoadmapResponse {
-  course: string;
-  learner: LearnerProfileSummary;
-  storage_mode: "dynamodb" | "memory";
-  completed_count: number;
-  total_missions: number;
-  completion_pct: number;
-  weeks: RoadmapWeek[];
-  dreamer_flaw_choice: DreamerFlawChoice;
-  updated_at_utc: string;
-  storyline_title: string;
-  monster_name: string;
-  monster_distance: number;
-  escaped_vault: boolean;
-  generated_chapters: GeneratedChapterRecord[];
+  weakness_logs?: WeaknessLogEntry[];
+  adaptation?: DreamAdaptation | null;
 }
 
 export interface DreamHistoryItem {
@@ -511,12 +351,6 @@ export interface DreamHistoryItem {
   session_id: string;
   learner_id: string;
   chapter_id: string;
-  chapter_slug: string;
-  raw_log_count: number;
-  pruned_log_count: number;
-  retained_log_count: number;
-  ai_source: "bedrock" | "openrouter" | "demo_fallback";
-  model_id: string;
   blueprint: DreamBlueprint;
 }
 
@@ -534,31 +368,22 @@ export interface LearnerProgressResponse {
   total_hints_used: number;
   pushback_outcomes: Record<string, number>;
   recent_dreams: DreamHistoryItem[];
+  weakness_logs?: WeaknessLogEntry[];
   updated_at_utc: string;
 }
 
 export interface ResetLearnerResponse {
   learner_id: string;
   reset_applied: boolean;
-  storage_mode: "dynamodb" | "memory";
-  cleared_dreams: number;
-  cleared_sessions: number;
-  current_mastery: Record<string, number>;
-  unlocked_chapters: string[];
-  completed_chapters: string[];
-  active_blind_spots: string[];
-  updated_at_utc: string;
 }
 
-export interface NoteUploadResponse {
+export interface NoteItem {
   note_id: string;
   learner_id: string;
   title: string;
   topic?: string | null;
   content: string;
   char_count: number;
-  s3_bucket: string;
-  s3_key: string;
   storage_backend: "s3" | "memory";
   created_at_utc: string;
 }
@@ -568,14 +393,56 @@ export interface NotesListResponse {
   storage_backend: "s3" | "memory";
   s3_bucket: string;
   total_notes: number;
-  notes: NoteUploadResponse[];
+  notes: NoteItem[];
 }
 
-export interface NoteDeleteResponse {
-  learner_id: string;
+export interface NoteSearchMatch {
   note_id: string;
-  deleted: boolean;
-  storage_backend: "s3" | "memory";
+  title: string;
+  topic?: string | null;
+  snippet: string;
+  score: number;
+}
+
+export interface NoteSearchResponse {
+  learner_id: string;
+  query: string;
+  matches: NoteSearchMatch[];
+}
+
+export interface GeneratedChapterRecord {
+  chapter_id: string;
+  week_label: string;
+  theme: string;
+  storyline: {
+    chapter_title: string;
+    storyline_hook: string;
+  };
+  parsed_summary: {
+    slides_filename: string;
+    slide_count: number;
+    matched_algorithm: string;
+  };
+}
+
+export interface AgentTraceEntry {
+  trace_id: string;
+  timestamp_utc: string;
+  learner_id: string;
+  action: string;
+  plan: string;
+  tool_used: string;
+  guardrail_triggered: boolean;
+  outcome: string;
+  step_count: number;
+  step_budget: number;
+}
+
+export interface AgentTracesResponse {
+  learner_id: string;
+  tools: { name: string; description: string }[];
+  prompts: string[];
+  traces: AgentTraceEntry[];
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -595,7 +462,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Network error";
     throw new Error(
-      `Cannot reach PeerQuest backend at ${API_BASE} (${msg}). Start uvicorn backend.main:app --port 8000.`,
+      `Cannot connect to backend at ${API_BASE} (${msg}). Run uvicorn backend.main:app --port 8000.`,
     );
   }
 
@@ -615,26 +482,51 @@ export function fetchHealth() {
   return requestJson<HealthResponse>("/health");
 }
 
-export function fetchChapters() {
-  return requestJson<ChaptersResponse>("/chapters");
+export function fetchWeeks(learnerId: string) {
+  return requestJson<WeeksOverviewResponse>(`/weeks/${encodeURIComponent(learnerId)}`);
 }
 
-export function fetchRoadmap(learnerId: string) {
-  return requestJson<LearnerRoadmapResponse>(`/learner/${encodeURIComponent(learnerId)}/roadmap`);
+export function submitWarmup(
+  weekId: string,
+  payload: { learner_id: string; selected_condition_id: string },
+) {
+  return requestJson<WarmupSubmitResponse>(
+    `/weeks/${encodeURIComponent(weekId)}/warmup`,
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
+export function regenerateWeek(
+  weekId: string,
+  payload: { learner_id: string },
+) {
+  return requestJson<RegenerateWeekResponse>(
+    `/weeks/${encodeURIComponent(weekId)}/regenerate`,
+    { method: "POST", body: JSON.stringify(payload) },
+  );
 }
 
 export function fetchProgress(learnerId: string) {
-  return requestJson<LearnerProgressResponse>(`/learner/${encodeURIComponent(learnerId)}/progress`);
+  return requestJson<LearnerProgressResponse>(
+    `/learner/${encodeURIComponent(learnerId)}/progress`,
+  );
 }
 
 export function resetLearner(learnerId: string) {
-  return requestJson<ResetLearnerResponse>(`/learner/${encodeURIComponent(learnerId)}/reset`, {
-    method: "POST",
-  });
+  return requestJson<ResetLearnerResponse>(
+    `/learner/${encodeURIComponent(learnerId)}/reset`,
+    { method: "POST" },
+  );
 }
 
 export function fetchNotes(learnerId: string) {
   return requestJson<NotesListResponse>(`/notes/${encodeURIComponent(learnerId)}`);
+}
+
+export function searchNotesApi(learnerId: string, query: string) {
+  return requestJson<NoteSearchResponse>(
+    `/notes/${encodeURIComponent(learnerId)}/search?q=${encodeURIComponent(query)}`,
+  );
 }
 
 export function uploadNote(payload: {
@@ -643,58 +535,17 @@ export function uploadNote(payload: {
   topic?: string | null;
   content: string;
 }) {
-  return requestJson<NoteUploadResponse>("/notes/upload", {
+  return requestJson<NoteItem>("/notes/upload", {
     method: "POST",
     body: JSON.stringify(payload),
   });
 }
 
 export function deleteNote(learnerId: string, noteId: string) {
-  return requestJson<NoteDeleteResponse>(
+  return requestJson<{ deleted: boolean }>(
     `/notes/${encodeURIComponent(learnerId)}/${encodeURIComponent(noteId)}`,
     { method: "DELETE" },
   );
-}
-
-export function submitTraceMission(payload: {
-  learner_id: string;
-  mission_id?: string;
-  chapter_id?: string;
-  array?: number[];
-  target?: number;
-  steps: TraceStepSubmission[];
-}) {
-  return requestJson<TraceMissionResponse>("/mission/trace", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
-export function submitPatchMission(payload: {
-  learner_id: string;
-  mission_id?: string;
-  chapter_id?: string;
-  ordered_block_ids: string[];
-  selected_condition_id: string;
-}) {
-  return requestJson<PatchMissionResponse>("/mission/patch", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
-export function submitTeachMission(payload: {
-  learner_id: string;
-  mission_id?: string;
-  chapter_id?: string;
-  selected_option_id: string;
-  student_explanation: string;
-  demo_mode?: boolean;
-}) {
-  return requestJson<TeachMissionResponse>("/mission/teach", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
 }
 
 export function generateChapterFromUploads(formData: FormData) {
@@ -704,15 +555,22 @@ export function generateChapterFromUploads(formData: FormData) {
   });
 }
 
-export function startSession(payload: { learner_id: string; chapter_id: string }) {
+export function fetchAgentTraces(learnerId: string) {
+  return requestJson<AgentTracesResponse>(
+    `/agent/traces/${encodeURIComponent(learnerId)}`,
+  );
+}
+
+export function startSession(payload: {
+  learner_id: string;
+  chapter_id: string;
+  week_id?: string;
+  mission_key?: "m2" | "m4_drill";
+}) {
   return requestJson<StartSessionResponse>("/session/start", {
     method: "POST",
     body: JSON.stringify(payload),
   });
-}
-
-export function fetchSession(sessionId: string) {
-  return requestJson<SessionDetailResponse>(`/session/${encodeURIComponent(sessionId)}`);
 }
 
 export function submitPin(payload: {
@@ -759,12 +617,16 @@ export function requestHint(payload: { session_id: string }) {
   });
 }
 
-export function sendPeerChat(payload: {
-  session_id: string;
-  student_message: string;
+export function submitTeachMission(payload: {
+  learner_id: string;
+  mission_id?: string;
+  chapter_id?: string;
+  week_id?: string;
+  selected_option_id: string;
+  student_explanation: string;
   demo_mode?: boolean;
 }) {
-  return requestJson<PeerChatResponse>("/session/chat", {
+  return requestJson<TeachMissionResponse>("/mission/teach", {
     method: "POST",
     body: JSON.stringify(payload),
   });

@@ -7,7 +7,9 @@ This document defines the HTTP API contract between `/backend` (`FastAPI`) and `
 - **Base URL:** `http://localhost:8000`
 - **Swagger UI:** `http://localhost:8000/docs`
 - **OpenAPI JSON:** `http://localhost:8000/openapi.json`
-- **Allowed CORS Origins:** `http://localhost:3000`, `http://127.0.0.1:3000`, `http://localhost:5173`, `http://127.0.0.1:5173` (plus optional comma-separated origins in `CORS_ORIGINS`)
+- **Allowed CORS Origins:** `http://localhost:3000`, `http://127.0.0.1:3000`, `http://localhost:5173`, `http://127.0.0.1:5173` (plus explicit `http://` or `https://` entries from `CORS_ORIGINS`; wildcards rejected)
+- **Security Headers:** Every response sets `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, and `Permissions-Policy: camera=(), microphone=(), geolocation=()`.
+- **Upload Limit:** `POST /chapters/generate` enforces a strict 10 MB read cap (`HTTP 413` when exceeded).
 - **AWS Region:** `eu-central-1`
 - **Bedrock Primary Model:** `eu.amazon.nova-pro-v1:0`
 - **Bedrock Fast Model:** `eu.amazon.nova-lite-v1:0`
@@ -981,17 +983,35 @@ Bundled demo files ready to upload:
 - `slides_file`: required `.pdf`, `.txt`, or `.md` upload (max 10 MB, max 120 PDF pages)
 - `exercise_file`: optional `.pdf`, `.txt`, or `.md` upload
 - `learner_id`: string (default `"student_a"`)
-- `week_label`: string (default `"Week 2"`)
-- `theme`: string (default `"Escape the Glitch Vault"`)
+- `week_label`: string (default `"Week 9"`)
+- `theme`: string (default `""`; auto-detected from slide text or filename when blank)
 - `demo_mode`: boolean (`"true"` forces deterministic fallback; default `"false"`)
 
-**Response `200 OK`:** `GeneratedChapterRecordSchema` containing `chapter_id`, `s3_key`, `ai_source`, `model_id`, `parsed_summary`, `storyline` (4 missions), `trace_puzzle`, `patch_puzzle`, and `teach_puzzle`.
+**Response `200 OK`:** `GeneratedChapterRecordSchema` containing `chapter_id`, `s3_key`, `ai_source`, `model_id`, `parsed_summary`, `storyline`, `trace_puzzle`, `patch_puzzle`, `teach_puzzle`, plus optional `custom_warmup` and `custom_teach` (Option 2 slide-grounded quizzes).
 
 ---
 
 ### 21. `GET /chapters/generated/{learner_id}`
 
-Returns all custom 4-mission storyline chapters uploaded and generated for a learner (`total_chapters`, `chapters`).
+Returns all custom chapters uploaded and generated for a learner (`total_chapters`, `chapters`).
+
+---
+
+### 22. `GET /weeks/{learner_id}`
+
+Returns the simplified 3-mission week overview shown on the home screen (`week_6` Binary Heaps, `week_7` Search Trees, `week_8` Hashing & Linear Probing, plus any uploaded custom weeks from `Week 9+`), with independent per-week completion counts (`week_progress`), optional custom warmup/teach payloads, and `recommended_week_id`.
+
+### 23. `POST /weeks/{week_id}/warmup`
+
+Grades Mission 1 (`Warmup Check`) deterministically in Python against 3 edge-case tests (`week_6`, `week_7`, `week_8`) or against custom slide-check rules (`custom_warmup`) for uploaded weeks. Passing marks `"m1"` completed inside `week_progress[week_id]`.
+
+### 24. `GET /notes/{learner_id}/search?q=...`
+
+Runs the lightweight `search_notes` RAG tool across the learner's stored S3 or memory lecture notes and returns ranked snippet matches.
+
+### 25. `GET /agent/traces/{learner_id}`
+
+Returns the registered Reply agent tools (`search_notes`, `run_tests`, `grade_answer`, `generate_exercise`, `schedule_review`), Git-versioned prompt template paths (`backend/prompts/*.md`), and recent `plan -> act -> observe` orchestrator trace entries.
 
 ---
 
