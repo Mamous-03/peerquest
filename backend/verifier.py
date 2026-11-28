@@ -195,6 +195,17 @@ def verify_counterexample(
     )
     effective_budget = default_budget if step_budget is None else max(1, step_budget)
 
+    # Error results use strict types too, so never pass malformed data to them.
+    if target is not None and (isinstance(target, bool) or not isinstance(target, int)):
+        return _error_result(
+            algorithm,
+            [],
+            None,
+            run_fixed_version,
+            effective_budget,
+            "Target must be an integer when provided.",
+        )
+
     if not arr:
         return _error_result(
             algorithm,
@@ -203,16 +214,6 @@ def verify_counterexample(
             run_fixed_version,
             effective_budget,
             "Input array must contain at least 1 integer.",
-        )
-
-    if len(arr) > MAX_ARRAY_LENGTH:
-        return _error_result(
-            algorithm,
-            arr[:MAX_ARRAY_LENGTH],
-            target,
-            run_fixed_version,
-            effective_budget,
-            f"Keep test arrays at most {MAX_ARRAY_LENGTH} elements.",
         )
 
     if any(isinstance(item, bool) or not isinstance(item, int) for item in arr):
@@ -225,8 +226,18 @@ def verify_counterexample(
             "All array items must be plain integers.",
         )
 
+    if len(arr) > MAX_ARRAY_LENGTH:
+        return _error_result(
+            algorithm,
+            arr[:MAX_ARRAY_LENGTH],
+            target,
+            run_fixed_version,
+            effective_budget,
+            f"Keep test arrays at most {MAX_ARRAY_LENGTH} elements.",
+        )
+
     if algorithm in ("binary_search", "binary_search_first_occurrence"):
-        if target is None or isinstance(target, bool) or not isinstance(target, int):
+        if target is None:
             return _error_result(
                 algorithm,
                 arr,
@@ -283,7 +294,13 @@ def verify_counterexample(
         not any_budget_exceeded
         and _validate_reference_output(algorithm, arr, target, reference_output)
     )
-    outputs_match = (not any_budget_exceeded) and (actual_output == reference_output)
+    # Ordinary binary search accepts any index that contains the target.
+    if algorithm == "binary_search":
+        outputs_match = reference_valid and _validate_reference_output(
+            algorithm, arr, target, actual_output
+        )
+    else:
+        outputs_match = reference_valid and actual_output == reference_output
     bug_confirmed = (
         (not run_fixed_version)
         and reference_valid
