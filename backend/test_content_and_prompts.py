@@ -143,9 +143,10 @@ class ContentAndPromptTests(unittest.TestCase):
             message="Let's check that with a test.", stance="skeptical", conviction_pct=80,
             conceded=False, guardrail_note="A test is still needed.",
         )
+        invalid = valid.model_dump_json(exclude={"guardrail_note"})
         responses = [
             BytesIO(json.dumps({"choices": [{"message": {"content": content}}]}).encode())
-            for content in ["bad JSON", valid.model_dump_json()]
+            for content in [invalid, valid.model_dump_json()]
         ]
         with patch("backend.bedrock_client.urlopen", side_effect=responses) as send:
             with self.assertLogs("backend.bedrock_client", level="WARNING"):
@@ -160,6 +161,7 @@ class ContentAndPromptTests(unittest.TestCase):
         messages = payload["messages"]
         self.assertIn("plain English", messages[0]["content"])
         self.assertEqual([item["role"] for item in messages], ["system", "user", "assistant", "user"])
+        self.assertIn("guardrail_note: Field required", messages[-1]["content"])
 
     def test_live_verifier_reaction_for_every_preset(self):
         client = PeerQuestBedrockClient()
