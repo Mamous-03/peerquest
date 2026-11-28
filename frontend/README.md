@@ -1,39 +1,33 @@
-# Frontend
+# PeerQuest Frontend (`/frontend`)
 
-Next.js demo for the PeerQuest escape desk. Alex's lines, chapters, hints, and dream results come from JSON in `data/`. This build does not call Bedrock or the FastAPI service.
+Next.js 15 App Router dashboard for **PeerQuest · Escape the Glitch Vault**, connected live to the FastAPI, Python Code Verifier, PDF parser, Amazon Bedrock Nova, OpenRouter failover, DynamoDB, and S3 backend.
 
-## Run
+## Prerequisites
 
-```powershell
-cd frontend
-npm install
-npm run dev
-```
+1. Start the FastAPI backend on `http://localhost:8000` (from the repository root):
+   ```powershell
+   backend\.venv\Scripts\python.exe -m uvicorn backend.main:app --reload --port 8000
+   ```
+2. Install and start the frontend on `http://localhost:3000`:
+   ```powershell
+   npm --prefix frontend install
+   npm --prefix frontend run dev
+   ```
+   Optional: run `.\run_demo.ps1` from the repository root to launch both windows together.
 
-Open http://localhost:3000
+## Environment Variable
 
-## Pages
+Set `NEXT_PUBLIC_API_BASE_URL` if the backend runs on another host or port (defaults to `http://localhost:8000`).
 
-| Route | What it shows |
+## Main Routes
+
+| Route | Feature |
 | --- | --- |
-| `/` | The week-5 problem, the five-step loop, and who the night is for |
-| `/tonight` | Exam scenario and the choice between Maya and Jonas |
-| `/missions` | Vault, gate, and drill |
-| `/desk/[slug]` | Pin, proof bench, and Alex's pushback |
-| `/dream` | The four-stage pause that opens the next room |
-| `/mastery` | Learning parameters, blind spots, and the night log |
-| `/review` | Confidence, subject-style feedback, and a reflection |
-
-## A path through the demo
-
-1. Tonight → study as Maya.
-2. Missions → Binary Search Vault.
-3. Pin line 3, choose Boundary / Termination, and fill a precise reason.
-4. Run `2, 4, 6, 8` with target `6`. Alex does not agree.
-5. Run `5` with target `5`. The draft breaks.
-6. Choose the reply that explains why the loop still stops.
-7. Dream cycle → Insertion Sort Gate.
-
-Choosing the reply that simply agrees opens the Targeted Pushback Drill instead.
-
-`Clearer English` shortens Alex. `Slide words` maps lecture German to plain English. Progress stays in `localStorage` under `peerquest-demo-v1`.
+| `/` | Cosmic `Your Learning Journey`, Glitch Hound escape bar, week cards, Alex companion, Dreamer preview, and PDF/TXT slide upload (`POST /chapters/generate`) |
+| `/quest` | 3-card sci-fi `MISSIONS` spotlight carousel for Doors 1–4 across Week 1 and uploaded weeks |
+| `/play` | Interactive Mission 1 (`POST /mission/trace`), Mission 2 (`POST /mission/patch`), and Mission 3 Concept Teach (`POST /mission/teach`) |
+| `/desk/[slug]` | Live Mission 4 Boss Desk (`POST /session/start`, clickable code lines, Red Pin, Python Code Verifier, Adversarial Pushback, and 4-stage Dreamer Nova Pro consolidation) |
+| `/peer` | Live AI Peer Alex workspace (`POST /session/chat` on Nova Lite) |
+| `/challenges` | Direct launchers into all Boss rooms including uploaded `bst_locate` chapters |
+| `/progress` | Persisted DynamoDB mastery deltas, blind spots, Dreamer history, and S3 lecture notes CRUD |
+| `/achievements` | Live achievement badges derived from persisted missions and S3 notes |

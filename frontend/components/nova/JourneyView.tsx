@@ -1,73 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
-import { courseStats, samplePacks, student, type ChapterStatus, type CourseChapter } from "@/data/learning";
-import { useStudy } from "@/lib/study";
-import { ChapterGlyph, Icon } from "./Icons";
+import { useMemo, useState, type FormEvent } from "react";
+import type { GeneratedChapterRecord, RoadmapWeek } from "@/lib/api";
+import { usePeerQuest } from "@/lib/peerquest";
+import { Icon } from "./Icons";
 
-const filters: { id: "all" | ChapterStatus; label: string }[] = [
-  { id: "all", label: "All Chapters" },
-  { id: "progress", label: "In Progress" },
-  { id: "completed", label: "Completed" },
-  { id: "locked", label: "Locked" },
-];
-
-function firstSentence(excerpt: string) {
-  const sentence = excerpt.split(/(?<=\.)\s/)[0] ?? excerpt;
-  return sentence.length > 160 ? `${sentence.slice(0, 157)}…` : sentence;
-}
-
-function StatusMark({ status }: { status: ChapterStatus }) {
-  if (status === "completed") {
-    return (
-      <svg className="status-mark" viewBox="0 0 16 16" aria-hidden="true">
-        <circle cx="8" cy="8" r="7" fill="currentColor" />
-        <path d="M4.7 8.15 6.9 10.35 11.35 5.7" fill="none" stroke="#08342c" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    );
-  }
-  if (status === "progress") {
-    return (
-      <svg className="status-mark" viewBox="0 0 16 16" aria-hidden="true">
-        <circle cx="8" cy="8" r="6.15" fill="none" stroke="currentColor" strokeWidth="1.5" />
-        <path d="M8 4.7V8.15l2.15 1.35" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    );
-  }
-  return (
-    <svg className="status-mark" viewBox="0 0 16 16" aria-hidden="true">
-      <rect x="3.4" y="7.1" width="9.2" height="6.2" rx="1.4" fill="none" stroke="currentColor" strokeWidth="1.45" />
-      <path d="M5.4 7.1V5.45a2.6 2.6 0 0 1 5.2 0V7.1" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" />
-    </svg>
-  );
-}
+type WeekFilter = "all" | "unlocked" | "completed" | "locked";
 
 type Spire = { x: number; w: number; h: number; tip?: boolean };
 
-function skylinePath(towers: Spire[], width = 480, ground = 168) {
-  let d = `M0 ${ground}`;
-  for (const tower of towers) {
-    const top = ground - tower.h;
-    const street = ground - 4;
-    d += ` L${tower.x} ${street}`;
-    if (tower.tip) {
-      d += ` L${tower.x + tower.w / 2} ${top}`;
-    } else {
-      const lip = Math.min(8, tower.w * 0.2);
-      d += ` L${tower.x + lip} ${top + lip} L${tower.x + lip} ${top} L${tower.x + tower.w - lip} ${top} L${tower.x + tower.w - lip} ${top + lip}`;
-    }
-    d += ` L${tower.x + tower.w} ${street}`;
-  }
-  return `${d} L${width} ${ground} Z`;
-}
-
 const farSpires: Spire[] = [
-  { x: 0, w: 36, h: 42 },
-  { x: 48, w: 18, h: 70, tip: true },
-  { x: 78, w: 48, h: 50 },
-  { x: 140, w: 14, h: 78, tip: true },
-  { x: 168, w: 54, h: 46 },
+  { x: 18, w: 34, h: 36 },
+  { x: 64, w: 16, h: 52, tip: true },
+  { x: 92, w: 42, h: 32 },
+  { x: 148, w: 14, h: 48, tip: true },
+  { x: 174, w: 46, h: 44 },
   { x: 236, w: 16, h: 66, tip: true },
   { x: 264, w: 40, h: 40 },
   { x: 320, w: 14, h: 58, tip: true },
@@ -90,6 +38,20 @@ const nearSpires: Spire[] = [
   { x: 408, w: 12, h: 88, tip: true },
   { x: 430, w: 40, h: 54 },
 ];
+
+function skylinePath(towers: Spire[], width = 480, ground = 168) {
+  let d = `M0 ${ground}`;
+  for (const tower of towers) {
+    const top = ground - tower.h;
+    if (tower.tip) {
+      const mid = tower.x + tower.w / 2;
+      d += ` L${tower.x} ${ground} L${tower.x} ${top + 18} L${mid} ${top} L${tower.x + tower.w} ${top + 18} L${tower.x + tower.w} ${ground}`;
+    } else {
+      d += ` L${tower.x} ${ground} L${tower.x} ${top} L${tower.x + tower.w} ${top} L${tower.x + tower.w} ${ground}`;
+    }
+  }
+  return `${d} L${width} ${ground} L${width} ${ground + 6} L0 ${ground + 6} Z`;
+}
 
 function ChapterSkyline({ id }: { id: string }) {
   const sky = `chapter-sky-${id}`;
@@ -123,53 +85,95 @@ function ChapterSkyline({ id }: { id: string }) {
       </defs>
       <rect width="480" height="168" fill={`url(#${sky})`} />
       <rect width="480" height="168" fill={`url(#${glow})`} />
-      <g fill="#fff" opacity="0.8">
-        <circle cx="28" cy="22" r="1.1" />
-        <circle cx="86" cy="14" r="0.7" />
-        <circle cx="140" cy="28" r="0.9" />
-        <circle cx="210" cy="16" r="1.15" />
-        <circle cx="268" cy="34" r="0.7" />
-        <circle cx="318" cy="18" r="0.85" />
-        <circle cx="430" cy="26" r="1" />
-        <circle cx="462" cy="48" r="0.7" />
-      </g>
       <circle cx="228" cy="36" r="22" fill={`url(#${moon})`} />
       <path fill="#6d4ca6" opacity="0.55" d={skylinePath(farSpires)} />
       <path fill="#160d30" d={skylinePath(nearSpires)} />
-      <g fill="#f3d7a1" opacity="0.9">
-        <rect x="132" y="92" width="2" height="3.2" rx="0.4" />
-        <rect x="196" y="108" width="2" height="3" rx="0.4" />
-        <rect x="258" y="96" width="2.2" height="3.4" rx="0.4" />
-        <rect x="374" y="100" width="2" height="3" rx="0.4" />
-      </g>
-      <g fill="#7ef6e4" opacity="0.75">
-        <rect x="55" y="78" width="1.6" height="2.6" rx="0.3" />
-        <rect x="346" y="62" width="1.6" height="2.6" rx="0.3" />
-      </g>
       <rect width="480" height="168" fill={`url(#${fade})`} />
     </svg>
   );
 }
 
-export function JourneyView() {
-  const { course, chapter, courseMaterials, discussChapter } = useStudy();
-  const [filter, setFilter] = useState<(typeof filters)[number]["id"]>("all");
-  const stats = courseStats(course);
-  const visible = useMemo(
-    () => course.chapters.filter((item) => (filter === "all" ? true : item.status === filter)),
-    [course, filter],
+function CompanionBotSvg() {
+  return (
+    <div className="bot-orb" aria-hidden="true">
+      <svg width="52" height="52" viewBox="0 0 64 64" fill="none">
+        <line x1="32" y1="6" x2="32" y2="14" stroke="#e9d5ff" strokeWidth="3" strokeLinecap="round" />
+        <circle cx="32" cy="6" r="3" fill="#3ee0c5" />
+        <rect x="14" y="16" width="36" height="28" rx="12" fill="#f5f3ff" stroke="#c084fc" strokeWidth="2.5" />
+        <rect x="20" y="23" width="24" height="14" rx="7" fill="#171132" />
+        <path d="M25 30 Q27 27 29 30" stroke="#7ef6e4" strokeWidth="2.4" strokeLinecap="round" />
+        <path d="M35 30 Q37 27 39 30" stroke="#7ef6e4" strokeWidth="2.4" strokeLinecap="round" />
+        <rect x="24" y="47" width="16" height="10" rx="5" fill="#d8b4fe" />
+      </svg>
+    </div>
   );
-  const featured = course.chapters.find((item) => item.status === "progress") ?? null;
-  const headline = course.id === "algorithms"
-    ? { percent: 45, line: "5 of 11 chapters completed" }
-    : { percent: stats.percent, line: `${stats.completed} of ${stats.total} chapters completed` };
-  const sources = courseMaterials.length
-    ? courseMaterials
-    : samplePacks.filter((pack) => pack.courseId === course.id).map((pack) => ({ id: pack.id, name: pack.name, excerpt: pack.excerpt }));
-  const insight = sources[0];
+}
 
-  function openChapter(item: CourseChapter) {
-    discussChapter(item.status === "locked" ? chapter.id : item.id);
+export function JourneyView() {
+  const { learnerId, roadmap, progress, loading, backendOnline, uploadLectureFiles } = usePeerQuest();
+  const [filter, setFilter] = useState<WeekFilter>("all");
+
+  const [slidesFile, setSlidesFile] = useState<File | null>(null);
+  const [exerciseFile, setExerciseFile] = useState<File | null>(null);
+  const [weekLabel, setWeekLabel] = useState("Week 2");
+  const [theme, setTheme] = useState("Suchstrukturen Vault");
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [lastGenerated, setLastGenerated] = useState<GeneratedChapterRecord | null>(null);
+
+  const weeks = useMemo(() => roadmap?.weeks ?? [], [roadmap]);
+  const visibleWeeks = useMemo(
+    () => weeks.filter((wk) => (filter === "all" ? true : wk.status === filter)),
+    [weeks, filter],
+  );
+
+  const monsterDistance = roadmap?.monster_distance ?? 65;
+  const escapedVault = roadmap?.escaped_vault ?? false;
+  const completedMissions = roadmap?.completed_count ?? 0;
+  const totalMissions = roadmap?.total_missions ?? 4;
+  const completionPct = roadmap?.completion_pct ?? 0;
+
+  const activeWeek = weeks.find((w) => !w.locked && w.missions.length > 0) ?? weeks[0] ?? null;
+  const nextMission =
+    activeWeek?.missions.find((m) => m.status === "unlocked") ??
+    activeWeek?.missions[0] ??
+    null;
+
+  async function handleGenerateSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (!slidesFile) {
+      setUploadError("Select a .pdf, .txt, or .md lecture slide file first.");
+      return;
+    }
+    setUploading(true);
+    setUploadError(null);
+    try {
+      const formData = new FormData();
+      formData.append("slides_file", slidesFile);
+      if (exerciseFile) {
+        formData.append("exercise_file", exerciseFile);
+      }
+      formData.append("learner_id", learnerId);
+      formData.append("week_label", weekLabel.trim() || "Week 2");
+      formData.append("theme", theme.trim() || "Suchstrukturen Vault");
+      formData.append("demo_mode", "false");
+
+      const created = await uploadLectureFiles(formData);
+      setLastGenerated(created);
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : "Upload failed.");
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  function missionHref(week: RoadmapWeek): string {
+    const next = week.missions.find((m) => m.status === "unlocked") ?? week.missions[0];
+    if (!next) return "/quest";
+    if (next.mission_type === "dreamer_boss") {
+      return `/desk/${next.chapter_id}`;
+    }
+    return `/play?week=${week.week_number}&mission=${next.mission_id}&chapter=${next.chapter_id}`;
   }
 
   return (
@@ -179,19 +183,18 @@ export function JourneyView() {
           <h1 className="journey-title">
             Your Learning <em>Journey</em>
           </h1>
-          <p className="quest-course">{course.title}</p>
-          <p className="quest-kicker">Quest, reflect, conquer</p>
+          <p className="quest-course">{roadmap?.course ?? "TUM CIT · Grundlagen: Algorithmen und Datenstrukturen (IN0007)"}</p>
+          <p className="quest-kicker">Quest. Reflect. Conquer.</p>
         </div>
-        <div className="pills" aria-label="Study stats">
+        <div className="pills" aria-label="Live Adventure Telemetry">
           <span className="pill-btn">
-            <Icon name="flame" size={14} /> {student.streakDays}-day streak
+            <Icon name="flame" size={14} /> {roadmap?.storyline_title ?? "Escape the Glitch Vault"}
           </span>
           <span className="pill-btn">
-            <Icon name="bolt" size={14} /> {student.xp.toLocaleString()} XP
+            <Icon name="bolt" size={14} /> {escapedVault ? "Escaped!" : `${monsterDistance}m safe lead`}
           </span>
-          <span className="pill-btn">Level {student.level}</span>
-          <span className="avatar round" aria-label={student.name}>
-            <Icon name="user" size={16} />
+          <span className="pill-btn">
+            {completedMissions}/{totalMissions} Doors
           </span>
         </div>
       </header>
@@ -208,134 +211,267 @@ export function JourneyView() {
 
       <div className="journey-layout">
         <div className="stack-gap">
-          <section className="progress-panel course-progress">
-            <span className="chapter-icon is-soft">
-              <Icon name="stacks" />
-            </span>
-            <div className="course-progress-copy">
-              <strong>Course Progress</strong>
-              <p className="muted">{headline.line}</p>
+          <section className="chase-hud">
+            <div className="chase-top">
+              <div>
+                <p className="eyebrow">{roadmap?.monster_name ?? "The Off-by-One Glitch Hound"}</p>
+                <strong>
+                  {escapedVault
+                    ? "Vault Exit Reached — Alex conceded and Glitch Hound locked out!"
+                    : `Week 1 Escape Progress: ${completionPct}% · Monster distance: ${monsterDistance}m / 100m`}
+                </strong>
+              </div>
+              <Link className="primary" href={activeWeek ? missionHref(activeWeek) : "/quest"}>
+                {nextMission ? `Continue: ${nextMission.title} ->` : "Open 4-Door Map ->"}
+              </Link>
             </div>
-            <div className="bar course-bar" aria-hidden="true">
-              <span style={{ width: `${headline.percent}%` }} />
+            <div className="chase-track" aria-label="Glitch Hound escape distance">
+              <div className="chase-fill" style={{ width: `${monsterDistance}%` }} />
             </div>
-            <strong className="course-percent">{headline.percent}%</strong>
           </section>
 
-          <div className="filters" role="tablist" aria-label="Filter chapters">
-            {filters.map((item) => {
-              const count = item.id === "all" ? stats.total : course.chapters.filter((chapterItem) => chapterItem.status === item.id).length;
-              return (
-                <button key={item.id} type="button" className={filter === item.id ? "filter is-on" : "filter"} aria-pressed={filter === item.id} onClick={() => setFilter(item.id)}>
-                  {item.label} ({count})
-                </button>
-              );
-            })}
+          <div className="filter-bar" role="tablist" aria-label="Filter course weeks">
+            {(
+              [
+                { id: "all", label: `All Weeks (${weeks.length})` },
+                { id: "unlocked", label: `In Progress (${weeks.filter((w) => w.status === "unlocked").length})` },
+                { id: "completed", label: `Completed (${weeks.filter((w) => w.status === "completed").length})` },
+                { id: "locked", label: `Locked (${weeks.filter((w) => w.status === "locked").length})` },
+              ] as { id: WeekFilter; label: string }[]
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={filter === tab.id}
+                className={filter === tab.id ? "filter is-active" : "filter"}
+                onClick={() => setFilter(tab.id)}
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
 
-          <div className="chapter-grid">
-            {visible.map((item) => {
-              const isFeatured = featured?.id === item.id;
-              return (
-                <article key={item.id} className={`chapter-card is-${item.status}${isFeatured ? " is-featured" : ""}`}>
-                  <button type="button" className="chapter-hit" onClick={() => openChapter(item)}>
+          {loading && !roadmap ? (
+            <section className="panel">
+              <p className="muted">Syncing roadmap from AWS DynamoDB and FastAPI...</p>
+            </section>
+          ) : (
+            <div className="chapter-grid">
+              {visibleWeeks.map((week) => {
+                const weekDone = week.missions.filter((m) => m.status === "completed").length;
+                const weekTotal = Math.max(1, week.missions.length);
+                const weekPct = week.missions.length ? Math.round((weekDone / weekTotal) * 100) : 0;
+                const statusClass =
+                  week.status === "completed" ? "completed" : week.locked ? "locked" : "progress";
+
+                return (
+                  <article key={week.week_number} className={`chapter-card is-${statusClass}`}>
                     <div className="chapter-banner">
-                      <ChapterSkyline id={item.id} />
+                      <ChapterSkyline id={`week-${week.week_number}`} />
                     </div>
                     <div className="chapter-body">
                       <div className="chapter-top">
                         <div className="chapter-id">
-                          <ChapterGlyph icon={item.icon} />
+                          <span className="chapter-icon">
+                            <Icon name={week.week_number === 1 ? "search" : week.locked ? "lock" : "nodes"} />
+                          </span>
                           <div className="chapter-copy">
-                            <p className="eyebrow">Chapter {item.index}</p>
-                            <h3>{item.title}</h3>
+                            <p className="eyebrow">Week {week.week_number}</p>
+                            <h3>{week.title}</h3>
                           </div>
                         </div>
-                        <span className={`status ${item.status}`}>
-                          <StatusMark status={item.status} />
-                          {item.status === "completed" ? "Completed" : item.status === "progress" ? "In Progress" : "Locked"}
+                        <span className={`status ${statusClass}`}>
+                          {week.status === "completed" ? "Completed" : week.locked ? "Locked" : "Unlocked"}
                         </span>
                       </div>
-                      <p className="muted">{item.summary}</p>
+                      <p className="muted">{week.subtitle}</p>
                       <div className="meter-row">
-                        <div className={`bar ${item.status === "completed" ? "green" : ""}`} aria-hidden="true">
-                          <span style={{ width: `${item.progress}%` }} />
+                        <div className="bar">
+                          <span style={{ width: `${weekPct}%` }} />
                         </div>
-                        <span className="percent">{item.progress}%</span>
+                        <span className="percent">
+                          {week.missions.length ? `${weekDone}/${weekTotal} doors` : "Coming soon"}
+                        </span>
                       </div>
+                      {!week.locked ? (
+                        <div className="row">
+                          <Link className="primary wide" href={`/quest?week=${week.week_number}`}>
+                            Open Week {week.week_number} Missions -&gt;
+                          </Link>
+                        </div>
+                      ) : (
+                        <p className="muted">Upload lecture slides on the right to unlock a custom AI week right away.</p>
+                      )}
                     </div>
-                  </button>
-                </article>
-              );
-            })}
-          </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
 
-          <section className="insight-grid">
-            <article className="panel">
-              <p className="eyebrow">From your materials</p>
-              <h2>Important insight</h2>
-              {insight ? (
-                <>
-                  <p className="source-name">{insight.name}</p>
-                  <p>{firstSentence(insight.excerpt)}</p>
-                </>
-              ) : (
-                <p className="muted">Upload this course’s slides or notes and Alex will pull the line that matters.</p>
-              )}
-              <Link className="text-btn" href="/peer">
-                Discuss this with Alex
-              </Link>
-            </article>
-            <article className="panel">
-              <p className="eyebrow">Recommended</p>
-              <h2>Next activity</h2>
-              <p>
-                {featured
-                  ? `Stay with ${featured.title}. One question from your notes is worth more than another full reread.`
-                  : "Pick the open chapter and ask Alex for a single check question."}
-              </p>
-              <ol className="recommend-list">
-                <li>Continue {featured?.title ?? chapter.title}</li>
-                <li>Explain one line from your notes in your own words</li>
-                <li>Stop when you can teach that line back</li>
-              </ol>
-            </article>
+          <section className="panel upload-box">
+            <div className="spread">
+              <div>
+                <p className="kicker">Live Slide &amp; Sheet Parser (Non-AI pypdf + Nova)</p>
+                <h2>Upload University Lecture PDF or Text</h2>
+                <p className="muted">
+                  Parses TUM German/English slides (`.pdf`, `.txt`, `.md`), stores notes in S3, and builds 4 playable Glitch Vault doors.
+                </p>
+              </div>
+              <span className="tag-chip is-green">Up to 120 pages</span>
+            </div>
+
+            <form className="stack-gap" onSubmit={handleGenerateSubmit}>
+              <div className="grid-2">
+                <div className="upload-field">
+                  <label htmlFor="slides-file">1. Lecture Slides (.pdf, .txt, .md)</label>
+                  <input
+                    id="slides-file"
+                    type="file"
+                    accept=".pdf,.txt,.md"
+                    className="upload-input"
+                    onChange={(e) => setSlidesFile(e.target.files?.[0] ?? null)}
+                  />
+                </div>
+                <div className="upload-field">
+                  <label htmlFor="exercise-file">2. Exercise Sheet (optional .pdf, .txt, .md)</label>
+                  <input
+                    id="exercise-file"
+                    type="file"
+                    accept=".pdf,.txt,.md"
+                    className="upload-input"
+                    onChange={(e) => setExerciseFile(e.target.files?.[0] ?? null)}
+                  />
+                </div>
+              </div>
+
+              <div className="grid-2">
+                <div className="upload-field">
+                  <label htmlFor="week-label">Chapter / Week Label</label>
+                  <input
+                    id="week-label"
+                    type="text"
+                    value={weekLabel}
+                    onChange={(e) => setWeekLabel(e.target.value)}
+                    className="upload-input"
+                  />
+                </div>
+                <div className="upload-field">
+                  <label htmlFor="theme-name">Storyline Vault Theme</label>
+                  <input
+                    id="theme-name"
+                    type="text"
+                    value={theme}
+                    onChange={(e) => setTheme(e.target.value)}
+                    className="upload-input"
+                  />
+                </div>
+              </div>
+
+              {uploadError ? <p className="tag-chip is-red">{uploadError}</p> : null}
+
+              <div className="row">
+                <button type="submit" className="primary" disabled={uploading || !backendOnline}>
+                  {uploading ? "Parsing PDF & Generating Storyline..." : "Generate 4-Mission Chapter"}
+                </button>
+                <span className="muted">
+                  Try uploading <code>content/demo_lectures/IN0007_Ch06_Suchstrukturen.pdf</code> +{" "}
+                  <code>IN0007_Aufgabenblatt_07.pdf</code>.
+                </span>
+              </div>
+            </form>
+
+            {lastGenerated ? (
+              <div className="panel" style={{ background: "#121024" }}>
+                <div className="spread">
+                  <strong>
+                    Generated: {lastGenerated.storyline.chapter_title} ({lastGenerated.parsed_summary.slide_count} pages)
+                  </strong>
+                  <span className="tag-chip is-green">
+                    {lastGenerated.ai_source} · {lastGenerated.parsed_summary.matched_algorithm}
+                  </span>
+                </div>
+                <p className="muted" style={{ marginTop: 6 }}>
+                  {lastGenerated.storyline.storyline_hook}
+                </p>
+                <div className="tag-row" style={{ marginTop: 10 }}>
+                  {lastGenerated.parsed_summary.extracted_topics.map((topic) => (
+                    <span key={topic} className="tag-chip">
+                      {topic}
+                    </span>
+                  ))}
+                  {lastGenerated.s3_key ? (
+                    <span className="tag-chip is-amber">Stored: {lastGenerated.storage_backend.toUpperCase()}</span>
+                  ) : null}
+                </div>
+                <div className="row" style={{ marginTop: 12 }}>
+                  <Link className="primary" href="/quest?week=2">
+                    Play Generated Chapter Now -&gt;
+                  </Link>
+                </div>
+              </div>
+            ) : null}
           </section>
         </div>
 
-        <aside className="rail">
-          <section className="panel meet">
-            <div className="robot" aria-hidden="true">
-              <svg width="78" height="78" viewBox="0 0 78 78" fill="none">
-                <circle cx="39" cy="40" r="28" fill="#241b45" />
-                <rect x="22" y="24" width="34" height="30" rx="14" fill="#efeaff" />
-                <circle cx="32" cy="37" r="3.2" fill="#2a2148" />
-                <circle cx="46" cy="37" r="3.2" fill="#2a2148" />
-                <path d="M33 46c2.2 2 9.8 2 12 0" stroke="#7c5cff" strokeWidth="2" strokeLinecap="round" />
-                <path d="M54 28c8 1 14 8 14 16" stroke="#c4b5fd" strokeWidth="3" strokeLinecap="round" />
-                <circle cx="66" cy="20" r="6" fill="#ddd6fe" />
-              </svg>
-            </div>
+        <aside className="stack-gap">
+          <section className="panel meet companion-bot">
+            <CompanionBotSvg />
             <h2>
               Meet <em>Alex</em>
             </h2>
-            <p className="muted">Your AI learning peer. Ask questions, get explanations and challenge yourself!</p>
-            <Link className="primary wide" href="/peer">
-              Chat with Alex →
+            <p className="muted">
+              Your AI classmate in TUM IN0007. Teach Alex the real invariant in Door 3, then break Alex&apos;s buggy code in Door 4!
+            </p>
+            <Link className="primary wide" href={activeWeek ? missionHref(activeWeek) : "/quest"}>
+              Enter Active Door -&gt;
+            </Link>
+            <Link className="ghost wide" href="/peer" style={{ display: "grid", placeItems: "center" }}>
+              Chat with Alex Now
             </Link>
           </section>
-          <section className="panel achievement-card">
-            <h2>Recent Achievement</h2>
-            <div className="achieve-row">
-              <span className="badge-shield" aria-hidden="true">
-                <Icon name="trophy" size={18} />
-              </span>
-              <div>
-                <strong>Algorithm Explorer</strong>
-                <p className="muted">Completed {headline.line.startsWith("5") ? "5 chapters" : `${stats.completed} chapters`}!</p>
-              </div>
+
+          <section className="panel stack-gap">
+            <div className="spread">
+              <h2>Your Stats</h2>
+              <span className="tag-chip">{roadmap?.learner.recommended_path === "fold_to_peer" ? "Path B" : "Path A"}</span>
             </div>
+            <p className="muted">{roadmap?.learner.display_name ?? "Maya"}</p>
+            <div className="meter-row">
+              <span>Sessions Cleared</span>
+              <strong>{progress?.sessions_completed ?? 0}</strong>
+            </div>
+            <div className="meter-row">
+              <span>False-Positive Pins</span>
+              <strong>{progress?.total_false_positives ?? 0}</strong>
+            </div>
+            <div className="meter-row">
+              <span>Hints Used</span>
+              <strong>{progress?.total_hints_used ?? 0}</strong>
+            </div>
+            <Link href="/progress" className="chip-btn" style={{ textAlign: "center" }}>
+              Full Progress &amp; S3 Notes -&gt;
+            </Link>
           </section>
+
+          {roadmap?.dreamer_flaw_choice ? (
+            <section className="panel stack-gap">
+              <div className="spread">
+                <h2>Dreamer&apos;s Next Trap</h2>
+                <span className="tag-chip is-amber">{roadmap.dreamer_flaw_choice.source}</span>
+              </div>
+              <strong>{roadmap.dreamer_flaw_choice.next_chapter_title}</strong>
+              <p className="muted">{roadmap.dreamer_flaw_choice.reason}</p>
+              <ul className="recommend-list">
+                {roadmap.dreamer_flaw_choice.based_on_mistakes.slice(0, 3).map((item) => (
+                  <li key={item} style={{ fontSize: "0.8rem" }}>
+                    {item}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
         </aside>
       </div>
     </div>

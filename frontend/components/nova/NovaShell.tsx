@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { courses, student } from "@/data/learning";
-import { useStudy } from "@/lib/study";
+import type { LearnerId } from "@/lib/api";
+import { usePeerQuest } from "@/lib/peerquest";
 import { Icon } from "./Icons";
 
 const links = [
@@ -18,12 +18,34 @@ const links = [
 
 export function NovaShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { course, setCourse, state } = useStudy();
+  const {
+    learnerId,
+    setLearnerId,
+    health,
+    roadmap,
+    notes,
+    backendOnline,
+    error,
+    resetting,
+    resetDemo,
+    refreshAll,
+  } = usePeerQuest();
+
   const [bell, setBell] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const xpWidth = Math.round((student.xp / student.xpNext) * 100);
 
   const isPeer = pathname === "/peer";
+  const initials = learnerId === "student_b" ? "JO" : "MA";
+  const monsterDistance = roadmap?.monster_distance ?? 65;
+  const escapedVault = roadmap?.escaped_vault ?? false;
+  const completedCount = roadmap?.completed_count ?? 0;
+  const totalMissions = roadmap?.total_missions ?? 4;
+
+  const stackLabel = !backendOnline
+    ? "Backend Offline (:8000)"
+    : `${health?.llm_provider === "openrouter" ? "OpenRouter" : "Bedrock Nova"} · ${
+        health?.storage_mode === "dynamodb" ? "DynamoDB" : "Memory"
+      } · ${health?.s3_ready ? "S3" : "Local"}`;
 
   useEffect(() => {
     setMenuOpen(false);
@@ -53,69 +75,150 @@ export function NovaShell({ children }: { children: React.ReactNode }) {
             </svg>
           </button>
         </div>
+
         <nav id="learning-nav" className="nova-nav" aria-label="Learning space">
           {links.map((link) => {
-            const active = link.href === "/" ? pathname === "/" : pathname.startsWith(link.href);
+            const active =
+              link.href === "/"
+                ? pathname === "/"
+                : link.href === "/quest"
+                  ? pathname.startsWith("/quest") || pathname.startsWith("/missions") || pathname.startsWith("/play")
+                  : link.href === "/challenges"
+                    ? pathname.startsWith("/challenges") || pathname.startsWith("/desk") || pathname.startsWith("/dream")
+                    : pathname.startsWith(link.href);
             return (
-              <Link key={link.href} href={link.href} className={active ? "nova-link is-active" : "nova-link"} aria-current={active ? "page" : undefined} onClick={() => setMenuOpen(false)}>
+              <Link
+                key={link.href}
+                href={link.href}
+                className={active ? "nova-link is-active" : "nova-link"}
+                aria-current={active ? "page" : undefined}
+                onClick={() => setMenuOpen(false)}
+              >
                 <Icon name={link.icon} />
                 {link.label}
               </Link>
             );
           })}
         </nav>
+
+        <div className="side-dreamer-box">
+          <p className="nova-kicker">Glitch Hound Lead</p>
+          <div className="side-chase-row">
+            <strong>{escapedVault ? "Vault Escaped!" : `${monsterDistance}m safe lead`}</strong>
+            <span>{completedCount}/{totalMissions} doors</span>
+          </div>
+          <div className="bar">
+            <span style={{ width: `${monsterDistance}%` }} />
+          </div>
+        </div>
       </aside>
+
       <div className="nova-main">
         <header className="nova-top">
           <div className="course-switch">
-            <span className="course-code">{course.code.slice(0, 2)}</span>
+            <span className="course-code">IN</span>
             <div>
-              <label htmlFor="course">Current course</label>
-              <select id="course" value={course.id} onChange={(event) => setCourse(event.target.value)}>
-                {courses.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.title}
-                  </option>
-                ))}
+              <label htmlFor="learner-select">Active Demo Learner</label>
+              <select
+                id="learner-select"
+                value={learnerId}
+                onChange={(event) => setLearnerId(event.target.value as LearnerId)}
+              >
+                <option value="student_a">Maya (Path A · Confident Debugger)</option>
+                <option value="student_b">Jonas (Path B · Pushback Risk)</option>
               </select>
             </div>
           </div>
+
           <div className="top-spacer" />
-          <div className="level-pill" aria-label={`Level ${student.level}, ${student.xp} of ${student.xpNext} XP`}>
-            <b>LVL {student.level}</b>
-            <span className="xp-track">
-              <span style={{ width: `${xpWidth}%` }} />
-            </span>
-            <small>
-              {student.xp.toLocaleString()} / {student.xpNext.toLocaleString()} XP
-            </small>
+
+          <div className={backendOnline ? "stack-pill is-online" : "stack-pill is-offline"} title={error ?? stackLabel}>
+            <span className="pulse-dot" aria-hidden="true" />
+            <span>{stackLabel}</span>
           </div>
-          <button type="button" className="icon-btn" aria-expanded={bell} aria-label="Notifications" onClick={() => setBell((open) => !open)}>
+
+          <div className={escapedVault ? "level-pill is-escaped" : "level-pill"}>
+            <b>{escapedVault ? "ESCAPED" : `${monsterDistance}m LEAD`}</b>
+            <span className="xp-track">
+              <span style={{ width: `${roadmap?.completion_pct ?? 0}%` }} />
+            </span>
+            <small>{completedCount}/{totalMissions} Doors</small>
+          </div>
+
+          <button
+            type="button"
+            className="reset-pill-btn"
+            disabled={resetting || !backendOnline}
+            onClick={() => void resetDemo()}
+            title="Reset persisted DynamoDB mastery, unlocked doors, and Dreamer history for active learner"
+          >
+            {resetting ? "Resetting..." : "Reset Demo"}
+          </button>
+
+          <button
+            type="button"
+            className="icon-btn"
+            aria-expanded={bell}
+            aria-label="Live backend notifications"
+            onClick={() => setBell((open) => !open)}
+          >
             <Icon name="bell" />
             {bell ? (
               <span className="bell-pop">
-                {state.materials.length
-                  ? `${state.materials.length} course file${state.materials.length === 1 ? "" : "s"} saved on this browser.`
-                  : "No new grades. Upload your course pack when you want Alex to use it."}
+                {backendOnline ? (
+                  <>
+                    <strong>Live AWS Connected</strong>
+                    <br />
+                    {notes?.total_notes ?? 0} notes stored ({notes?.storage_backend ?? "s3"}).{" "}
+                    {roadmap?.generated_chapters?.length ?? 0} generated week(s).
+                  </>
+                ) : (
+                  <>
+                    <strong>Backend Offline</strong>
+                    <br />
+                    Start FastAPI on port 8000, then click retry below.
+                    <button
+                      type="button"
+                      className="chip-btn"
+                      style={{ marginTop: 8 }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void refreshAll();
+                      }}
+                    >
+                      Retry Connection
+                    </button>
+                  </>
+                )}
               </span>
             ) : null}
           </button>
-          <span className="avatar-lg" aria-label={student.name}>
-            {student.initials}
+
+          <span className="avatar-lg" title={roadmap?.learner.display_name ?? learnerId}>
+            {initials}
           </span>
         </header>
+
+        {!backendOnline && error ? (
+          <div className="backend-alert" role="alert">
+            <span>{error}</span>
+            <button type="button" className="chip-btn" onClick={() => void refreshAll()}>
+              Reconnect
+            </button>
+          </div>
+        ) : null}
+
         <div className="nova-content" id="content">
           {children}
         </div>
       </div>
-        {pathname !== "/peer" && pathname !== "/" ? (
+
+      {pathname !== "/peer" && pathname !== "/" ? (
         <Link href="/peer" className="ask-fab">
-          <span className="nova-mark">
-            <Icon name="peer" size={16} />
-          </span>
+          <span className="avatar">AL</span>
           <span>
             <b>Ask Alex</b>
-            <small>Your AI learning companion</small>
+            <small>Live Bedrock AI Peer</small>
           </span>
         </Link>
       ) : null}

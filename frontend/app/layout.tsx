@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Atkinson_Hyperlegible, Fraunces, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import { AppFrame } from "@/components/AppFrame";
+import { PeerQuestProvider } from "@/lib/peerquest";
 import { SessionProvider } from "@/lib/session";
 import "./globals.css";
 import "./nova.css";
@@ -32,12 +33,12 @@ const nova = Plus_Jakarta_Sans({
 });
 
 export const metadata: Metadata = {
-  title: "PeerQuest",
-  description: "Your courses, your materials, and Alex, a study buddy who stays with the work.",
+  title: "PeerQuest · Escape the Glitch Vault",
+  description: "TUM IN0007 algorithms adventure with deterministic Python verification, AI peer Alex, and Dreamer memory consolidation.",
 };
 
 export const viewport: Viewport = {
-  themeColor: "#12110e",
+  themeColor: "#07060f",
   width: "device-width",
   initialScale: 1,
 };
@@ -45,12 +46,14 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={`${display.variable} ${sans.variable} ${mono.variable} ${nova.variable}`}>
-      <body>
+      <body className="is-nova">
         <a className="skip" href="#content">
           Skip to content
         </a>
         <SessionProvider>
-          <AppFrame>{children}</AppFrame>
+          <PeerQuestProvider>
+            <AppFrame>{children}</AppFrame>
+          </PeerQuestProvider>
         </SessionProvider>
       </body>
     </html>

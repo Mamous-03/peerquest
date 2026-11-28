@@ -888,3 +888,611 @@ body.is-nova {
   .journey-head, .nova-top { flex-wrap: wrap; }
   .ask-fab span { display: none; }
 }
+
+
+/* ---------------------------------------------------------------------------
+ * PeerQuest Unified Cosmic HUD, Image 3 Missions Carousel, Chase Bar & Arenas
+ * ------------------------------------------------------------------------- */
+
+.stack-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 650;
+  border: 1px solid rgba(196, 181, 253, 0.25);
+  background: rgba(22, 19, 38, 0.9);
+  color: #ddd6fe;
+  white-space: nowrap;
+}
+.stack-pill.is-online .pulse-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 10px #34d399;
+}
+.stack-pill.is-offline {
+  border-color: rgba(240, 163, 163, 0.5);
+  color: #fca5a5;
+}
+.stack-pill.is-offline .pulse-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #f87171;
+}
+
+.level-pill.is-escaped {
+  border-color: rgba(52, 211, 153, 0.55);
+  background: rgba(16, 70, 62, 0.55);
+}
+.level-pill.is-escaped b {
+  color: #6ee7b7;
+}
+
+.reset-pill-btn {
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  background: rgba(251, 191, 36, 0.12);
+  color: #fde68a;
+  font-size: 0.82rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.reset-pill-btn:hover:not(:disabled) {
+  background: rgba(251, 191, 36, 0.22);
+}
+.reset-pill-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.backend-alert {
+  margin: 0 28px 12px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: rgba(127, 29, 29, 0.4);
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.side-dreamer-box {
+  margin-top: auto;
+  padding: 14px;
+  border-radius: 16px;
+  background: rgba(14, 12, 26, 0.82);
+  border: 1px solid rgba(196, 181, 253, 0.22);
+  backdrop-filter: blur(8px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.side-dreamer-box .nova-kicker {
+  padding: 0;
+}
+.side-chase-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 0.84rem;
+}
+.side-chase-row span {
+  color: #c4b5fd;
+  font-size: 0.78rem;
+}
+
+/* Glitch Hound Chase Track */
+.chase-hud {
+  padding: 16px 18px;
+  border-radius: 18px;
+  border: 1px solid rgba(196, 181, 253, 0.32);
+  background: linear-gradient(135deg, rgba(28, 22, 54, 0.94), rgba(16, 14, 30, 0.96));
+  box-shadow: 0 12px 28px rgba(10, 6, 28, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.chase-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+.chase-track {
+  position: relative;
+  height: 12px;
+  border-radius: 999px;
+  background: #211d3a;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.chase-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f43f5e 0%, #a855f7 48%, #34d399 100%);
+  transition: width 0.35s ease;
+}
+
+/* Screen 1 Upload & Companion Enhancements */
+.companion-bot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+}
+.bot-orb {
+  width: 84px;
+  height: 84px;
+  border-radius: 24px;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 35% 30%, #c084fc, #5b21b6 65%, #1e1640);
+  box-shadow: 0 0 28px rgba(168, 85, 247, 0.4);
+  border: 1px solid rgba(233, 213, 255, 0.4);
+}
+.upload-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.upload-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.82rem;
+}
+.upload-field label {
+  color: #c4b5fd;
+  font-weight: 600;
+}
+.upload-input {
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: 12px;
+  border: 1px solid rgba(196, 181, 253, 0.25);
+  background: #0e0c1a;
+  color: #f7f5ff;
+  font-size: 0.84rem;
+}
+.tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  background: rgba(124, 92, 255, 0.18);
+  border: 1px solid rgba(196, 181, 253, 0.3);
+  color: #e9d5ff;
+}
+.tag-chip.is-green {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.35);
+  color: #6ee7b7;
+}
+.tag-chip.is-amber {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(251, 191, 36, 0.35);
+  color: #fde68a;
+}
+.tag-chip.is-red {
+  background: rgba(244, 63, 94, 0.18);
+  border-color: rgba(251, 113, 133, 0.45);
+  color: #fecdd3;
+}
+
+/* Screen 2 Sci-Fi Missions Carousel (Image 3 Template) */
+.missions-hud {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.missions-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+}
+.week-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.week-tab {
+  min-height: 38px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(196, 181, 253, 0.25);
+  background: rgba(20, 17, 36, 0.85);
+  color: #c9c4de;
+  font-weight: 650;
+  font-size: 0.85rem;
+}
+.week-tab.is-active {
+  background: linear-gradient(90deg, #7c4dff, #b36cff);
+  border-color: rgba(233, 213, 255, 0.65);
+  color: #ffffff;
+  box-shadow: 0 8px 24px rgba(124, 77, 255, 0.35);
+}
+
+.carousel-stage {
+  position: relative;
+  display: grid;
+  grid-template-columns: 44px 1fr 44px;
+  align-items: center;
+  gap: 14px;
+  padding: 26px 14px;
+  border-radius: 26px;
+  border: 1px solid rgba(196, 181, 253, 0.28);
+  background:
+    radial-gradient(600px 260px at 50% 10%, rgba(168, 85, 247, 0.22), transparent 65%),
+    linear-gradient(180deg, #131026 0%, #0b0918 100%);
+  box-shadow: 0 20px 50px rgba(4, 2, 16, 0.55);
+}
+.carousel-arrow {
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  border: 1px solid rgba(196, 181, 253, 0.35);
+  background: rgba(28, 24, 52, 0.9);
+  color: #e9d5ff;
+  display: grid;
+  place-items: center;
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+.carousel-arrow:hover {
+  border-color: #c084fc;
+  background: rgba(124, 92, 255, 0.3);
+}
+.carousel-cards {
+  display: grid;
+  grid-template-columns: 0.85fr 1.25fr 0.85fr;
+  gap: 16px;
+  align-items: center;
+}
+.door-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  border-radius: 20px;
+  border: 1px solid rgba(139, 92, 246, 0.35);
+  background: rgba(20, 16, 40, 0.88);
+  transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
+  text-align: left;
+}
+.door-card.is-side {
+  opacity: 0.72;
+  transform: scale(0.95);
+  cursor: pointer;
+}
+.door-card.is-side:hover {
+  opacity: 0.95;
+}
+.door-card.is-active {
+  padding: 22px;
+  border: 1.5px solid rgba(216, 180, 254, 0.85);
+  background:
+    radial-gradient(circle at 50% 0%, rgba(192, 132, 252, 0.22), transparent 60%),
+    linear-gradient(180deg, #1d163c 0%, #110d24 100%);
+  box-shadow: 0 0 36px rgba(139, 92, 246, 0.4), inset 0 0 18px rgba(192, 132, 252, 0.14);
+}
+.door-card.is-locked {
+  border-color: rgba(148, 163, 184, 0.22);
+}
+.start-crest {
+  align-self: center;
+  margin-top: -8px;
+  padding: 5px 18px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  background: linear-gradient(90deg, #ec4899, #8b5cf6);
+  color: #ffffff;
+  box-shadow: 0 6px 18px rgba(236, 72, 153, 0.35);
+}
+.start-crest.is-completed {
+  background: linear-gradient(90deg, #10b981, #06b6d4);
+  box-shadow: 0 6px 18px rgba(16, 185, 129, 0.35);
+}
+.start-crest.is-locked {
+  background: #272342;
+  color: #9b97b0;
+  box-shadow: none;
+}
+.door-art {
+  height: 118px;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid rgba(196, 181, 253, 0.25);
+  background: #140d33;
+}
+.door-card.is-active .door-art {
+  height: 148px;
+}
+.door-meta-box {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(12, 10, 24, 0.75);
+  border: 1px solid rgba(196, 181, 253, 0.18);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+}
+.door-dots {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.door-dot {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(196, 181, 253, 0.22);
+  background: rgba(20, 17, 36, 0.8);
+  color: #c9c4de;
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+.door-dot.is-active {
+  background: rgba(124, 92, 255, 0.35);
+  border-color: #d8b4fe;
+  color: #ffffff;
+}
+.hud-footer {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 18px;
+  padding: 18px 22px;
+  border-radius: 18px;
+  border: 1px solid rgba(196, 181, 253, 0.24);
+  background: rgba(18, 15, 34, 0.92);
+  align-items: center;
+}
+
+/* Interactive Mission 1-3 Arena & Mission 4 Boss Desk */
+.arena-grid {
+  display: grid;
+  grid-template-columns: 1.45fr 1fr;
+  gap: 18px;
+  align-items: start;
+}
+.stepper-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+.step-node {
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(196, 181, 253, 0.18);
+  background: rgba(20, 17, 36, 0.85);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.8rem;
+}
+.step-node.is-current {
+  border-color: #c084fc;
+  background: rgba(124, 92, 255, 0.22);
+}
+.step-node.is-done {
+  border-color: rgba(52, 211, 153, 0.55);
+  background: rgba(16, 70, 62, 0.4);
+}
+.code-block-pre {
+  margin: 0;
+  padding: 14px;
+  border-radius: 14px;
+  background: #0c0a16;
+  border: 1px solid rgba(196, 181, 253, 0.22);
+  font-family: var(--font-mono), monospace;
+  font-size: 0.86rem;
+  line-height: 1.55;
+  overflow-x: auto;
+  color: #e9d5ff;
+}
+.array-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.array-cell {
+  min-width: 52px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(196, 181, 253, 0.28);
+  background: #141128;
+  text-align: center;
+  font-family: var(--font-mono), monospace;
+}
+.array-cell small {
+  display: block;
+  color: #9b97b0;
+  font-size: 0.68rem;
+}
+.array-cell.is-target {
+  border-color: #34d399;
+  box-shadow: 0 0 12px rgba(52, 211, 153, 0.25);
+}
+
+.trace-row {
+  display: grid;
+  grid-template-columns: auto repeat(4, minmax(72px, 1fr));
+  gap: 8px;
+  align-items: center;
+  padding: 10px;
+  border-radius: 12px;
+  background: #121024;
+  border: 1px solid rgba(196, 181, 253, 0.18);
+}
+.trace-input, .boss-select {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(196, 181, 253, 0.28);
+  background: #0b0915;
+  color: #f7f5ff;
+  font-family: var(--font-mono), monospace;
+  font-size: 0.85rem;
+}
+
+.block-sorter {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sort-block {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #121024;
+  border: 1px solid rgba(196, 181, 253, 0.24);
+}
+.sort-block pre {
+  margin: 0;
+  font-family: var(--font-mono), monospace;
+  font-size: 0.82rem;
+  white-space: pre-wrap;
+  color: #f3e8ff;
+}
+.sort-actions {
+  display: flex;
+  gap: 6px;
+}
+.guard-choice, .teach-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(196, 181, 253, 0.22);
+  background: #121024;
+  text-align: left;
+  color: #e9d5ff;
+}
+.guard-choice.is-picked, .teach-option.is-picked {
+  border-color: #c084fc;
+  background: rgba(124, 92, 255, 0.24);
+  box-shadow: 0 0 18px rgba(124, 92, 255, 0.25);
+}
+
+/* Live Boss Code Canvas */
+.boss-code-canvas {
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid rgba(196, 181, 253, 0.24);
+  background: #0b0916;
+}
+.boss-code-line {
+  display: grid;
+  grid-template-columns: 38px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  background: transparent;
+  text-align: left;
+  font-family: var(--font-mono), monospace;
+  font-size: 0.86rem;
+  color: #e2ddf5;
+}
+.boss-code-line:hover {
+  background: rgba(124, 92, 255, 0.14);
+}
+.boss-code-line.is-selected {
+  background: rgba(251, 191, 36, 0.14);
+}
+.boss-code-line.is-pinned {
+  background: rgba(244, 63, 94, 0.22);
+  box-shadow: inset 3px 0 0 #fb7185;
+}
+.boss-code-line.is-fixed {
+  background: rgba(16, 185, 129, 0.2);
+  box-shadow: inset 3px 0 0 #34d399;
+}
+.line-num {
+  color: #8f8aa6;
+  font-size: 0.78rem;
+  user-select: none;
+}
+
+.signal-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+.signal-tile {
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(196, 181, 253, 0.2);
+  background: #141128;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.signal-tile.tone-success { border-color: rgba(52, 211, 153, 0.5); }
+.signal-tile.tone-danger { border-color: rgba(251, 113, 133, 0.55); }
+.signal-tile.tone-warn { border-color: rgba(251, 191, 36, 0.5); }
+.signal-tile span { font-size: 0.72rem; color: #9b97b0; text-transform: uppercase; letter-spacing: 0.08em; }
+.signal-tile strong { font-size: 0.9rem; }
+.signal-tile small { font-size: 0.76rem; color: #c9c4de; }
+
+.dream-stage-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+.dream-stage-box {
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(52, 211, 153, 0.4);
+  background: rgba(16, 70, 62, 0.28);
+  font-size: 0.78rem;
+}
+.stale-Strike {
+  text-decoration: line-through;
+  color: #9b97b0;
+}
+
+@media (max-width: 1100px) {
+  .arena-grid, .hud-footer { grid-template-columns: 1fr; }
+  .carousel-cards { grid-template-columns: 1fr; }
+  .door-card.is-side { display: none; }
+  .stepper-row, .signal-grid, .dream-stage-grid { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 720px) {
+  .stepper-row, .signal-grid, .dream-stage-grid, .trace-row { grid-template-columns: 1fr; }
+  .backend-alert { margin: 0 16px 12px; flex-direction: column; align-items: flex-start; }
+}
