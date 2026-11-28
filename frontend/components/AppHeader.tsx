@@ -24,8 +24,7 @@ export function AppHeader() {
     <header className="header">
       <div className="wrap header-inner">
         <Link className="brand" href="/">
-          <span className="brand-mark" aria-hidden="true" />
-          PeerQuest
+          <img src="/peerquest-logo.png" alt="PeerQuest" className="brand-logo" />
         </Link>
         <nav className="nav" aria-label="Primary">
           {links.map((link) => {

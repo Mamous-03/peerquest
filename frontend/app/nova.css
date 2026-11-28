@@ -69,10 +69,11 @@ body.is-nova {
 }
 .brand-logo {
   display: block;
-  width: 100%;
-  height: 148px;
+  width: 180px;
+  height: auto;
+  max-width: 100%;
+  background: transparent;
   object-fit: contain;
-  object-position: center;
 }
 .nav-toggle {
   display: none;
@@ -868,7 +869,7 @@ body.is-nova {
     padding: 8px 14px 10px;
     background: #12101c;
   }
-  .brand-logo { width: 168px; height: 84px; }
+  .brand-logo { width: 148px; height: auto; }
   .nav-toggle { display: inline-flex; }
   .nova-nav { display: none; }
   .nova-side.is-open .nova-nav {

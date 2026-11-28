@@ -34,7 +34,7 @@ export function NovaShell({ children }: { children: React.ReactNode }) {
       <aside className={menuOpen ? "nova-side is-open" : "nova-side"}>
         <div className="nova-bar">
           <Link href="/" className="nova-brand">
-            <img src="/peerquest-logo.jpg" alt="PeerQuest" className="brand-logo" />
+            <img src="/peerquest-logo.png" alt="PeerQuest" className="brand-logo" />
           </Link>
           <button
             type="button"
