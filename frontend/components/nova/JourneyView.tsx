@@ -135,7 +135,6 @@ export function JourneyView() {
   const activeWeek = weeks.find((week) => !week.locked && week.missions.some((mission) => mission.status === "unlocked"))
     ?? weeks.find((week) => !week.locked && week.missions.length > 0);
   const activeQuestHref = activeWeek ? `/quest?week=${activeWeek.week_number}` : "/quest";
-  const storyStarted = activeWeek?.missions.some((mission) => mission.status === "completed");
   const generatedWeek = lastGenerated
     ? weeks.find((week) => week.missions.some((mission) => mission.chapter_id === lastGenerated.chapter_id))
     : undefined;
@@ -298,13 +297,6 @@ export function JourneyView() {
 
       <div className="journey-layout">
         <div className="stack-gap">
-          <section className="quest-summary spread">
-            {activeWeek ? <p className="muted">{questOpening(activeWeek)}</p> : null}
-            <Link className="primary" href={activeQuestHref}>
-              {activeWeek?.status === "completed" ? "Revisit the story" : storyStarted ? "Continue the story" : "Begin the story"} →
-            </Link>
-          </section>
-
           <div className="filter-bar" role="tablist" aria-label="Filter course weeks">
             {(
               [

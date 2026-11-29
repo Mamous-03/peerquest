@@ -779,8 +779,6 @@ body.is-nova {
   background: linear-gradient(135deg, rgba(28, 22, 54, 0.94), rgba(16, 14, 30, 0.96));
   box-shadow: 0 12px 28px rgba(10, 6, 28, 0.45);
 }
-.quest-summary.spread { align-items: center; }
-.quest-summary.spread p { flex: 1 1 28ch; margin: 0; }
 
 /* Screen 1 Upload & Companion Enhancements */
 .companion-bot {
