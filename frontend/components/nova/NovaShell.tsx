@@ -47,6 +47,17 @@ export function NovaShell({ children }: { children: React.ReactNode }) {
         health?.storage_mode === "dynamodb" ? "DynamoDB" : "Memory"
       } · ${health?.s3_ready ? "S3" : "Local"}`;
 
+  function isCurrent(href: string) {
+    if (href === "/") return pathname === "/";
+    if (href === "/quest") {
+      return pathname.startsWith("/quest") || pathname.startsWith("/missions") || pathname.startsWith("/play");
+    }
+    if (href === "/challenges") {
+      return pathname.startsWith("/challenges") || pathname.startsWith("/desk") || pathname.startsWith("/dream");
+    }
+    return pathname.startsWith(href);
+  }
+
   useEffect(() => {
     setMenuOpen(false);
   }, [pathname]);
@@ -78,14 +89,7 @@ export function NovaShell({ children }: { children: React.ReactNode }) {
 
         <nav id="learning-nav" className="nova-nav" aria-label="Learning space">
           {links.map((link) => {
-            const active =
-              link.href === "/"
-                ? pathname === "/"
-                : link.href === "/quest"
-                  ? pathname.startsWith("/quest") || pathname.startsWith("/missions") || pathname.startsWith("/play")
-                  : link.href === "/challenges"
-                    ? pathname.startsWith("/challenges") || pathname.startsWith("/desk") || pathname.startsWith("/dream")
-                    : pathname.startsWith(link.href);
+            const active = isCurrent(link.href);
             return (
               <Link
                 key={link.href}

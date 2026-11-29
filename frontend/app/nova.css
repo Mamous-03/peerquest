@@ -27,7 +27,16 @@
   font-family: inherit;
   font-weight: 700;
   letter-spacing: -0.03em;
+  margin: 0;
 }
+.nova-app h1,
+.nova-app .journey-title { font-size: 28px; line-height: 1.2; }
+.nova-app h2 { font-size: 20px; line-height: 1.3; }
+.nova-app h3 { font-size: 16px; line-height: 1.3; }
+.nova-app p { font-size: 14px; line-height: 1.45; }
+.nova-app .eyebrow,
+.nova-app .quest-kicker,
+.nova-app small { font-size: 12px; line-height: 1.4; }
 
 body.is-nova {
   background: #07060f;
@@ -378,7 +387,8 @@ body.is-nova {
   font-size: 0.88rem;
   font-weight: 650;
 }
-.filter.is-on {
+.filter.is-on,
+.filter.is-active {
   border-color: transparent;
   color: #fff;
   background: linear-gradient(90deg, #c084fc 0%, #8b5cf6 42%, #7c3aed 100%);
@@ -468,9 +478,11 @@ body.is-nova {
 
 .quest-page .chapter-grid {
   grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  align-items: start;
+  align-items: stretch;
 }
 .quest-page .chapter-card {
+  height: 100%;
+  min-height: 360px;
   padding: 0;
   overflow: hidden;
   gap: 0;
@@ -490,9 +502,20 @@ body.is-nova {
 .quest-page .chapter-sky { display: block; width: 100%; height: 100%; }
 .quest-page .chapter-body {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 12px;
-  padding: 14px 16px 16px;
+  padding: 16px;
+}
+.quest-page .card-action { margin-top: auto; }
+.quest-page .card-copy { min-height: 40px; font-size: 14px; }
+.quest-page .chapter-card h3.title-line {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 16px;
+  line-height: 1.3;
 }
 .quest-page .chapter-top {
   display: grid;
@@ -802,7 +825,7 @@ body.is-nova {
 .lock-note { color: var(--muted); }
 
 .quest-page { display: flex; flex-direction: column; gap: 16px; }
-.quest-page .journey-title { text-transform: uppercase; font-size: 1.7rem; line-height: 1.15; }
+.quest-page .journey-title { text-transform: uppercase; font-size: 28px; line-height: 1.2; }
 .quest-head {
   display: flex;
   justify-content: space-between;
@@ -1042,11 +1065,116 @@ body.is-nova {
   box-shadow: 0 0 28px rgba(168, 85, 247, 0.4);
   border: 1px solid rgba(233, 213, 255, 0.4);
 }
+.course-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.add-course,
+.pager .ghost,
+.topic-apply {
+  width: auto;
+  border-radius: 12px;
+}
+.add-course { min-height: 40px; padding: 0 16px; font-size: 14px; }
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+}
+.pager span { font-size: 14px; color: #c9c4de; }
+.pager .ghost { min-height: 36px; padding: 0 14px; font-size: 14px; }
+.pager .ghost:disabled { opacity: 0.4; cursor: not-allowed; }
+.upload-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(7, 6, 15, 0.72);
+}
+.upload-dialog {
+  width: min(760px, 100%);
+  max-height: min(88vh, 820px);
+  overflow: auto;
+  padding: 20px;
+  gap: 16px;
+}
+.upload-close {
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  border: 1px solid rgba(196, 181, 253, 0.35);
+  background: #1d1a33;
+  color: #f7f5ff;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  cursor: pointer;
+}
+.upload-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: fit-content;
+}
+.upload-actions .primary,
+.upload-actions .ghost {
+  width: auto;
+  min-height: 40px;
+  padding: 0 16px;
+  border-radius: 12px;
+}
 .upload-box {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 16px;
 }
+.peer-shell {
+  display: grid;
+  grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.peer-side,
+.peer-main {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+}
+.topic-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin: 4px 0;
+}
+.boss-select.topic-select {
+  width: auto;
+  flex: 1 1 180px;
+  max-width: 220px;
+  min-height: 40px;
+}
+.topic-apply { min-height: 40px; padding: 0 16px; font-size: 14px; }
+.peer-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+.peer-action {
+  width: auto;
+  border-radius: 12px;
+  padding: 8px 16px;
+}
+.peer-action.is-main { font-size: 16px; min-height: 40px; }
+.peer-action.is-sub { font-size: 12px; min-height: 32px; }
+.guard-note { margin: 0; max-width: 36ch; }
 .upload-field {
   display: flex;
   flex-direction: column;
@@ -1057,15 +1185,65 @@ body.is-nova {
   color: #c4b5fd;
   font-weight: 600;
 }
-.upload-input {
+.nova-app input.upload-input[type="text"] {
   width: 100%;
-  padding: 9px 11px;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 10px 12px;
   border-radius: 12px;
-  border: 1px solid rgba(196, 181, 253, 0.25);
-  background: #0e0c1a;
+  border: 1px solid rgba(196, 181, 253, 0.45);
+  background: #12101c;
   color: #f7f5ff;
-  font-size: 0.84rem;
+  color-scheme: dark;
+  font-size: 0.9rem;
 }
+.nova-app input.upload-input[type="text"]::placeholder {
+  color: #9b97b0;
+  opacity: 1;
+}
+.file-picker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(196, 181, 253, 0.45);
+  background: #12101c;
+  color: #f7f5ff;
+  cursor: pointer;
+}
+.file-picker input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.file-picker .file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-picker .file-ext {
+  margin-left: auto;
+  flex: 0 0 auto;
+  color: #9b97b0;
+  font-size: 0.75rem;
+}
+.clamp-1,
+.clamp-2 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.clamp-1 { -webkit-line-clamp: 1; }
+.clamp-2 { -webkit-line-clamp: 2; }
 .tag-row {
   display: flex;
   flex-wrap: wrap;

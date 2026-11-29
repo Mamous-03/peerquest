@@ -1,12 +1,27 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { GeneratedChapterRecord, RoadmapWeek } from "@/lib/api";
 import { usePeerQuest } from "@/lib/peerquest";
 import { Icon } from "./Icons";
 
 type WeekFilter = "all" | "unlocked" | "completed" | "locked";
+
+const PAGE_SIZE = 10;
+const LECTURE_TYPES = new Set(["pdf", "txt", "md"]);
+
+function isLectureFile(file: File) {
+  const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+  return LECTURE_TYPES.has(ext);
+}
+
+function toEnglish(text: string) {
+  return text
+    .replace(/Grundlagen:\s*Algorithmen und Datenstrukturen\s*\(IN0007\)/gi, "Algorithms and Data Structures")
+    .replace(/Algorithmen und Datenstrukturen/gi, "Algorithms and Data Structures")
+    .replace(/Suchstrukturen/gi, "Search structures");
+}
 
 type Spire = { x: number; w: number; h: number; tip?: boolean };
 
@@ -112,11 +127,13 @@ function CompanionBotSvg() {
 export function JourneyView() {
   const { learnerId, roadmap, progress, loading, backendOnline, uploadLectureFiles } = usePeerQuest();
   const [filter, setFilter] = useState<WeekFilter>("all");
+  const [page, setPage] = useState(0);
+  const [uploadOpen, setUploadOpen] = useState(false);
 
   const [slidesFile, setSlidesFile] = useState<File | null>(null);
   const [exerciseFile, setExerciseFile] = useState<File | null>(null);
   const [weekLabel, setWeekLabel] = useState("Week 2");
-  const [theme, setTheme] = useState("Suchstrukturen Vault");
+  const [theme, setTheme] = useState("Escape the Glitch Vault");
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [lastGenerated, setLastGenerated] = useState<GeneratedChapterRecord | null>(null);
@@ -126,6 +143,22 @@ export function JourneyView() {
     () => weeks.filter((wk) => (filter === "all" ? true : wk.status === filter)),
     [weeks, filter],
   );
+  const pageCount = Math.max(1, Math.ceil(visibleWeeks.length / PAGE_SIZE));
+  const safePage = Math.min(page, pageCount - 1);
+  const pageWeeks = visibleWeeks.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE);
+
+  useEffect(() => {
+    setPage(0);
+  }, [filter, weeks.length]);
+
+  useEffect(() => {
+    if (!uploadOpen) return;
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") setUploadOpen(false);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [uploadOpen]);
 
   const monsterDistance = roadmap?.monster_distance ?? 65;
   const escapedVault = roadmap?.escaped_vault ?? false;
@@ -145,6 +178,10 @@ export function JourneyView() {
       setUploadError("Select a .pdf, .txt, or .md lecture slide file first.");
       return;
     }
+    if (!isLectureFile(slidesFile) || (exerciseFile && !isLectureFile(exerciseFile))) {
+      setUploadError("Only .pdf, .txt, or .md files can be uploaded.");
+      return;
+    }
     setUploading(true);
     setUploadError(null);
     try {
@@ -155,7 +192,7 @@ export function JourneyView() {
       }
       formData.append("learner_id", learnerId);
       formData.append("week_label", weekLabel.trim() || "Week 2");
-      formData.append("theme", theme.trim() || "Suchstrukturen Vault");
+      formData.append("theme", theme.trim() || "Escape the Glitch Vault");
       formData.append("demo_mode", "false");
 
       const created = await uploadLectureFiles(formData);
@@ -183,7 +220,7 @@ export function JourneyView() {
           <h1 className="journey-title">
             Your Learning <em>Journey</em>
           </h1>
-          <p className="quest-course">{roadmap?.course ?? "TUM CIT · Grundlagen: Algorithmen und Datenstrukturen (IN0007)"}</p>
+          <p className="quest-course clamp-1">{toEnglish(roadmap?.course ?? "Algorithms and Data Structures")}</p>
           <p className="quest-kicker">Quest. Reflect. Conquer.</p>
         </div>
         <div className="pills" aria-label="Live Adventure Telemetry">
@@ -196,18 +233,11 @@ export function JourneyView() {
           <span className="pill-btn">
             {completedMissions}/{totalMissions} Doors
           </span>
+          <Link className="pill-btn" href="/progress">
+            Full Progress
+          </Link>
         </div>
       </header>
-
-      <div className="quest-banner" aria-hidden="true">
-        <svg viewBox="0 0 640 88" preserveAspectRatio="xMidYMax meet">
-          <path d="M0 70 L80 46 L140 62 L210 28 L280 58 L360 22 L430 50 L520 18 L640 54 L640 88 L0 88 Z" fill="#2a2158" />
-          <path d="M0 78 L120 58 L200 74 L300 40 L390 66 L500 36 L640 62 L640 88 L0 88 Z" fill="#3b2d78" />
-          <circle cx="560" cy="24" r="16" fill="#7c5cff" opacity="0.85" />
-          <path d="M300 40 v-16" stroke="#e9d5ff" strokeWidth="2" />
-          <path d="M300 24 l8 5 -8 2z" fill="#e9d5ff" />
-        </svg>
-      </div>
 
       <div className="journey-layout">
         <div className="stack-gap">
@@ -216,13 +246,11 @@ export function JourneyView() {
               <div>
                 <p className="eyebrow">{roadmap?.monster_name ?? "The Off-by-One Glitch Hound"}</p>
                 <strong>
-                  {escapedVault
-                    ? "Vault Exit Reached — Alex conceded and Glitch Hound locked out!"
-                    : `Week 1 Escape Progress: ${completionPct}% · Monster distance: ${monsterDistance}m / 100m`}
+                  {escapedVault ? "Vault clear" : `${completionPct}% · ${monsterDistance}m / 100m`}
                 </strong>
               </div>
               <Link className="primary" href={activeWeek ? missionHref(activeWeek) : "/quest"}>
-                {nextMission ? `Continue: ${nextMission.title} ->` : "Open 4-Door Map ->"}
+                {nextMission ? "Continue" : "Open map"}
               </Link>
             </div>
             <div className="chase-track" aria-label="Glitch Hound escape distance">
@@ -230,6 +258,7 @@ export function JourneyView() {
             </div>
           </section>
 
+          <div className="course-toolbar">
           <div className="filter-bar" role="tablist" aria-label="Filter course weeks">
             {(
               [
@@ -251,14 +280,19 @@ export function JourneyView() {
               </button>
             ))}
           </div>
+            <button type="button" className="primary add-course" onClick={() => setUploadOpen(true)}>
+              Add lecture
+            </button>
+          </div>
 
           {loading && !roadmap ? (
             <section className="panel">
               <p className="muted">Syncing roadmap from AWS DynamoDB and FastAPI...</p>
             </section>
           ) : (
+            <>
             <div className="chapter-grid">
-              {visibleWeeks.map((week) => {
+              {pageWeeks.map((week) => {
                 const weekDone = week.missions.filter((m) => m.status === "completed").length;
                 const weekTotal = Math.max(1, week.missions.length);
                 const weekPct = week.missions.length ? Math.round((weekDone / weekTotal) * 100) : 0;
@@ -278,14 +312,14 @@ export function JourneyView() {
                           </span>
                           <div className="chapter-copy">
                             <p className="eyebrow">Week {week.week_number}</p>
-                            <h3>{week.title}</h3>
+                            <h3 className="title-line" title={toEnglish(week.title)}>{toEnglish(week.title)}</h3>
                           </div>
                         </div>
                         <span className={`status ${statusClass}`}>
                           {week.status === "completed" ? "Completed" : week.locked ? "Locked" : "Unlocked"}
                         </span>
                       </div>
-                      <p className="muted">{week.subtitle}</p>
+                      <p className="muted card-copy clamp-2">{toEnglish(week.subtitle)}</p>
                       <div className="meter-row">
                         <div className="bar">
                           <span style={{ width: `${weekPct}%` }} />
@@ -294,55 +328,103 @@ export function JourneyView() {
                           {week.missions.length ? `${weekDone}/${weekTotal} doors` : "Coming soon"}
                         </span>
                       </div>
-                      {!week.locked ? (
-                        <div className="row">
-                          <Link className="primary wide" href={`/quest?week=${week.week_number}`}>
-                            Open Week {week.week_number} Missions -&gt;
+                      <div className="card-action">
+                        {!week.locked ? (
+                          <Link className="primary" href={`/quest?week=${week.week_number}`}>
+                            Open missions
                           </Link>
-                        </div>
-                      ) : (
-                        <p className="muted">Upload lecture slides on the right to unlock a custom AI week right away.</p>
-                      )}
+                        ) : (
+                          <p className="muted">Upload slides to unlock.</p>
+                        )}
+                      </div>
                     </div>
                   </article>
                 );
               })}
             </div>
+            <nav className="pager" aria-label="Course pages">
+              <button type="button" className="ghost" disabled={safePage === 0} onClick={() => setPage(safePage - 1)}>
+                Previous
+              </button>
+              <span>
+                {safePage + 1} / {pageCount}
+              </span>
+              <button type="button" className="ghost" disabled={safePage >= pageCount - 1} onClick={() => setPage(safePage + 1)}>
+                Next
+              </button>
+            </nav>
+            </>
           )}
 
-          <section className="panel upload-box">
+          {uploadOpen ? (
+          <div className="upload-modal" onClick={() => setUploadOpen(false)}>
+          <section
+            className="panel upload-box upload-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="upload-title"
+            onClick={(event) => event.stopPropagation()}
+          >
             <div className="spread">
               <div>
-                <p className="kicker">Live Slide &amp; Sheet Parser (Non-AI pypdf + Nova)</p>
-                <h2>Upload University Lecture PDF or Text</h2>
-                <p className="muted">
-                  Parses TUM German/English slides (`.pdf`, `.txt`, `.md`), stores notes in S3, and builds 4 playable Glitch Vault doors.
-                </p>
+                <p className="kicker">Slide parser</p>
+                <h2 id="upload-title">Upload lecture</h2>
+                <p className="muted">PDF, TXT, or MD. Builds 4 doors.</p>
               </div>
-              <span className="tag-chip is-green">Up to 120 pages</span>
+              <button type="button" className="upload-close" aria-label="Close" onClick={() => setUploadOpen(false)}>
+                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                </svg>
+              </button>
             </div>
 
             <form className="stack-gap" onSubmit={handleGenerateSubmit}>
               <div className="grid-2">
                 <div className="upload-field">
-                  <label htmlFor="slides-file">1. Lecture Slides (.pdf, .txt, .md)</label>
-                  <input
-                    id="slides-file"
-                    type="file"
-                    accept=".pdf,.txt,.md"
-                    className="upload-input"
-                    onChange={(e) => setSlidesFile(e.target.files?.[0] ?? null)}
-                  />
+                  <label htmlFor="slides-file">Lecture slides</label>
+                  <label className="file-picker">
+                    <input
+                      id="slides-file"
+                      type="file"
+                      accept=".pdf,.txt,.md,application/pdf,text/plain,text/markdown"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0] ?? null;
+                        if (file && !isLectureFile(file)) {
+                          e.target.value = "";
+                          setSlidesFile(null);
+                          setUploadError("Only .pdf, .txt, or .md files can be uploaded.");
+                          return;
+                        }
+                        setUploadError(null);
+                        setSlidesFile(file);
+                      }}
+                    />
+                    <span className="file-name">{slidesFile?.name ?? "Choose a file"}</span>
+                    <span className="file-ext">.pdf .txt .md</span>
+                  </label>
                 </div>
                 <div className="upload-field">
-                  <label htmlFor="exercise-file">2. Exercise Sheet (optional .pdf, .txt, .md)</label>
-                  <input
-                    id="exercise-file"
-                    type="file"
-                    accept=".pdf,.txt,.md"
-                    className="upload-input"
-                    onChange={(e) => setExerciseFile(e.target.files?.[0] ?? null)}
-                  />
+                  <label htmlFor="exercise-file">Exercise sheet</label>
+                  <label className="file-picker">
+                    <input
+                      id="exercise-file"
+                      type="file"
+                      accept=".pdf,.txt,.md,application/pdf,text/plain,text/markdown"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0] ?? null;
+                        if (file && !isLectureFile(file)) {
+                          e.target.value = "";
+                          setExerciseFile(null);
+                          setUploadError("Only .pdf, .txt, or .md files can be uploaded.");
+                          return;
+                        }
+                        setUploadError(null);
+                        setExerciseFile(file);
+                      }}
+                    />
+                    <span className="file-name">{exerciseFile?.name ?? "Optional"}</span>
+                    <span className="file-ext">.pdf .txt .md</span>
+                  </label>
                 </div>
               </div>
 
@@ -353,6 +435,7 @@ export function JourneyView() {
                     id="week-label"
                     type="text"
                     value={weekLabel}
+                    placeholder="Week 2"
                     onChange={(e) => setWeekLabel(e.target.value)}
                     className="upload-input"
                   />
@@ -363,6 +446,7 @@ export function JourneyView() {
                     id="theme-name"
                     type="text"
                     value={theme}
+                    placeholder="Escape the Glitch Vault"
                     onChange={(e) => setTheme(e.target.value)}
                     className="upload-input"
                   />
@@ -371,14 +455,13 @@ export function JourneyView() {
 
               {uploadError ? <p className="tag-chip is-red">{uploadError}</p> : null}
 
-              <div className="row">
+              <div className="upload-actions">
                 <button type="submit" className="primary" disabled={uploading || !backendOnline}>
-                  {uploading ? "Parsing PDF & Generating Storyline..." : "Generate 4-Mission Chapter"}
+                  {uploading ? "Generating..." : "Generate chapter"}
                 </button>
-                <span className="muted">
-                  Try uploading <code>content/demo_lectures/IN0007_Ch06_Suchstrukturen.pdf</code> +{" "}
-                  <code>IN0007_Aufgabenblatt_07.pdf</code>.
-                </span>
+                <button type="button" className="ghost" onClick={() => setUploadOpen(false)}>
+                  Close
+                </button>
               </div>
             </form>
 
@@ -413,6 +496,8 @@ export function JourneyView() {
               </div>
             ) : null}
           </section>
+          </div>
+          ) : null}
         </div>
 
         <aside className="stack-gap">
@@ -421,9 +506,7 @@ export function JourneyView() {
             <h2>
               Meet <em>Alex</em>
             </h2>
-            <p className="muted">
-              Your AI classmate in TUM IN0007. Teach Alex the real invariant in Door 3, then break Alex&apos;s buggy code in Door 4!
-            </p>
+            <p className="muted">Teach Alex, then break the buggy code.</p>
             <Link className="primary wide" href={activeWeek ? missionHref(activeWeek) : "/quest"}>
               Enter Active Door -&gt;
             </Link>
@@ -450,9 +533,6 @@ export function JourneyView() {
               <span>Hints Used</span>
               <strong>{progress?.total_hints_used ?? 0}</strong>
             </div>
-            <Link href="/progress" className="chip-btn" style={{ textAlign: "center" }}>
-              Full Progress &amp; S3 Notes -&gt;
-            </Link>
           </section>
 
           {roadmap?.dreamer_flaw_choice ? (

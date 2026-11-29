@@ -67,15 +67,22 @@ from backend.schemas import (
     VerifyResponse,
     WeaknessSignalsSchema,
 )
+from backend.dreamer import choose_boss_flaw
+from backend.services.mission_service import MissionSequenceError, guard_door
+from backend.state_machine import (
+    clamp_monster_distance as _clamp_monster_distance,
+    ensure_mission_fields as _ensure_mission_fields,
+    mark_mission_completed as _mark_mission_completed,
+    mark_mission_unlocked as _mark_mission_unlocked,
+    record_mission_mistake as _record_mission_mistake,
+)
 from backend.storage import ENV_PATH, PeerQuestStore, utc_now_iso
+from backend.tools.verification_tools import verify_code_patch, verify_counterexample as grade_teach_mission, verify_trace
 from backend.verifier import (
     build_patch_puzzle,
     build_teach_puzzle,
     build_trace_puzzle,
     can_peer_concede,
-    grade_patch_mission,
-    grade_teach_mission,
-    grade_trace_mission,
     verify_counterexample,
 )
 
@@ -141,6 +148,8 @@ def _build_cors_origins() -> list[str]:
     origins = [
         "http://localhost:3000",
         "http://127.0.0.1:3000",
+        "http://localhost:3001",
+        "http://127.0.0.1:3001",
         "http://localhost:5173",
         "http://127.0.0.1:5173",
     ]
@@ -437,22 +446,6 @@ def _persist_session(record: SessionRecord) -> None:
     )
 
 
-def _clamp_monster_distance(value: int) -> int:
-    """Keep monster distance within [10, 100] unless the vault is fully escaped."""
-    return max(10, min(100, int(value)))
-
-
-def _ensure_mission_fields(learner_profile: dict[str, Any]) -> None:
-    """Backfill 4-mission MVP progress fields on persisted learner profiles."""
-    learner_profile.setdefault("monster_distance", 65)
-    if not learner_profile.get("unlocked_missions"):
-        learner_profile["unlocked_missions"] = ["mission_1_trace"]
-    learner_profile.setdefault("completed_missions", [])
-    learner_profile.setdefault("mission_mistakes", [])
-    learner_profile.setdefault("escaped_vault", False)
-    learner_profile.setdefault("boss_chapter_id", None)
-
-
 def _resolve_chapter_optional(
     chapter_key: str, learner_id: Optional[str] = None
 ) -> Optional[dict[str, Any]]:
@@ -468,139 +461,15 @@ def _choose_boss_chapter_for_learner(
     recent_dreams: list[Any],
     profile: dict[str, Any],
 ) -> tuple[str, DreamerFlawChoiceSchema]:
-    """Select the Mission 4 Boss Flaw from Dreamer history or Missions 1-3 mistakes."""
-    cross_mission_mistakes = list(learner_profile.get("mission_mistakes") or [])
-    active_blind_spots = list(learner_profile.get("active_blind_spots") or [])
-    pushback_outcomes = dict(learner_profile.get("pushback_outcomes") or {})
-    total_false_positives = int(learner_profile.get("total_false_positives", 0))
-    completed_missions = set(learner_profile.get("completed_missions") or [])
-
-    if recent_dreams:
-        latest_bp = recent_dreams[0].blueprint
-        next_cid = latest_bp.unlocked_chapter_id
-        next_meta = CHAPTER_ROADMAP_META.get(next_cid, {})
-        mistakes: list[str] = list(cross_mission_mistakes)
-        for spot in active_blind_spots:
-            label = f"Active blind spot: {spot}"
-            if label not in mistakes:
-                mistakes.append(label)
-        for item in latest_bp.pruned_logs[:2]:
-            if item.original_text not in mistakes:
-                mistakes.append(item.original_text)
-        if total_false_positives > 0:
-            fp_note = f"{total_false_positives} false-positive line pins logged"
-            if fp_note not in mistakes:
-                mistakes.append(fp_note)
-        if int(pushback_outcomes.get("fold_to_peer", 0)) > 0:
-            mistakes.append("Folded under AI peer pushback")
-        if int(pushback_outcomes.get("surface_guess", 0)) > 0:
-            mistakes.append("Gave surface guess without termination proof")
-        if not mistakes:
-            mistakes.append("Previous missions completed with verified proofs")
-
-        return next_cid, DreamerFlawChoiceSchema(
-            next_chapter_id=next_cid,
-            next_chapter_slug=latest_bp.unlocked_chapter_slug,
-            next_chapter_title=latest_bp.next_chapter_title,
-            chosen_flaw_focus=str(
-                next_meta.get("flaw_focus", "Algorithm boundary check")
-            ),
-            reason=latest_bp.rationale[:400],
-            based_on_mistakes=mistakes[:6],
-            source="dreamer_history",
-        )
-
-    if "mission_3_teach_alex" in completed_missions:
-        mistakes = list(cross_mission_mistakes)
-        for spot in active_blind_spots:
-            label = f"Active blind spot: {spot}"
-            if label not in mistakes:
-                mistakes.append(label)
-        joined = " ".join(mistakes).lower()
-        if "misconception" in joined or "sycophancy" in joined or "sycophancy" in active_blind_spots:
-            boss_cid = "chapter_2b_pushback_drill"
-            reason = (
-                f"Dreamer spotted a concept or pushback trap in Missions 1-3 and crafted Alex's duplicate bug for {profile['display_name']}."
-            )
-        elif mistakes:
-            boss_cid = "chapter_1_binary_search"
-            reason = (
-                f"Dreamer gathered {len(mistakes)} mistake(s) across Missions 1-3 and placed the boundary trap inside Alex's Boss code."
-            )
-        else:
-            boss_cid = "chapter_2a_insertion_sort"
-            reason = (
-                f"{profile['display_name']} cleared Missions 1 to 3 cleanly. Dreamer escalated Alex's Boss code to Insertion Sort Gate."
-            )
-        boss_ch = _get_chapter_by_id(boss_cid)
-        boss_meta = CHAPTER_ROADMAP_META.get(boss_cid, {})
-        based_on = mistakes[:6] if mistakes else [
-            "Cleared Missions 1 to 3 with zero mistakes — escalated to Transfer Boss"
-        ]
-        return boss_cid, DreamerFlawChoiceSchema(
-            next_chapter_id=boss_ch["chapter_id"],
-            next_chapter_slug=boss_ch["slug"],
-            next_chapter_title=boss_ch["title"],
-            chosen_flaw_focus=str(
-                boss_meta.get("flaw_focus", boss_ch["mastery_skill_key"])
-            ),
-            reason=reason[:400],
-            based_on_mistakes=based_on,
-            source="cross_mission_mistakes",
-        )
-
-    ch1 = QUEST_PACK["chapters_by_id"]["chapter_1_binary_search"]
-    ch1_meta = CHAPTER_ROADMAP_META["chapter_1_binary_search"]
-    mistakes_init = list(cross_mission_mistakes)
-    for item in profile.get("seeded_noisy_logs", [])[:2]:
-        if item["text"] not in mistakes_init:
-            mistakes_init.append(item["text"])
-    if not mistakes_init:
-        mistakes_init = ["New learner profile: clear Missions 1 to 3 first"]
-    return ch1["chapter_id"], DreamerFlawChoiceSchema(
-        next_chapter_id=ch1["chapter_id"],
-        next_chapter_slug=ch1["slug"],
-        next_chapter_title=ch1["title"],
-        chosen_flaw_focus=str(ch1_meta["flaw_focus"]),
-        reason=(
-            f"Starter flaw selected for {profile['display_name']}. Clear Missions 1 to 3 so Dreamer builds Alex's custom Boss code."
-        ),
-        based_on_mistakes=mistakes_init[:6],
-        source="initial_profile",
+    """Select the Mission 4 Boss Flaw from Dreamer's ranked mistakes."""
+    return choose_boss_flaw(
+        learner_profile,
+        recent_dreams,
+        profile,
+        get_chapter=_get_chapter_by_id,
+        roadmap_meta=CHAPTER_ROADMAP_META,
+        chapters_by_id=QUEST_PACK["chapters_by_id"],
     )
-
-
-def _record_mission_mistake(
-    learner_profile: dict[str, Any], message: str, distance_delta: int
-) -> None:
-    """Append a cross-mission mistake note and adjust monster distance."""
-    _ensure_mission_fields(learner_profile)
-    mistakes = list(learner_profile.get("mission_mistakes") or [])
-    clean = message.strip()[:220]
-    if clean and clean not in mistakes:
-        mistakes.append(clean)
-    learner_profile["mission_mistakes"] = mistakes[-20:]
-    learner_profile["monster_distance"] = _clamp_monster_distance(
-        int(learner_profile.get("monster_distance", 65)) + distance_delta
-    )
-
-
-def _mark_mission_unlocked(learner_profile: dict[str, Any], mission_id: str) -> None:
-    """Unlock one mission ID on the learner profile."""
-    _ensure_mission_fields(learner_profile)
-    unlocked = list(learner_profile["unlocked_missions"])
-    if mission_id not in unlocked:
-        unlocked.append(mission_id)
-    learner_profile["unlocked_missions"] = unlocked
-
-
-def _mark_mission_completed(learner_profile: dict[str, Any], mission_id: str) -> None:
-    """Mark one mission ID completed and ensure it stays unlocked."""
-    _mark_mission_unlocked(learner_profile, mission_id)
-    completed = list(learner_profile["completed_missions"])
-    if mission_id not in completed:
-        completed.append(mission_id)
-    learner_profile["completed_missions"] = completed
 
 
 def _get_or_init_learner_profile(
@@ -700,6 +569,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_build_cors_origins(),
+    allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -2033,6 +1903,10 @@ def submit_trace_mission(req: TraceMissionRequest) -> TraceMissionResponse:
     canonical_id = profile["learner_id"]
     learner_profile = _get_or_init_learner_profile(profile, persist_if_missing=True)
     _ensure_mission_fields(learner_profile)
+    try:
+        guard_door(learner_profile, "trace")
+    except MissionSequenceError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     chapter = _resolve_chapter_optional(req.chapter_id, learner_id=canonical_id)
     algorithm = chapter["algorithm"] if chapter else "binary_search"
@@ -2047,7 +1921,7 @@ def submit_trace_mission(req: TraceMissionRequest) -> TraceMissionResponse:
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    passed, correct_count, total_steps, step_results, mistakes = grade_trace_mission(
+    passed, correct_count, total_steps, step_results, mistakes = verify_trace(
         puzzle.array, puzzle.target, req.steps, algorithm=algorithm
     )
 
@@ -2097,12 +1971,16 @@ def submit_patch_mission(req: PatchMissionRequest) -> PatchMissionResponse:
     canonical_id = profile["learner_id"]
     learner_profile = _get_or_init_learner_profile(profile, persist_if_missing=True)
     _ensure_mission_fields(learner_profile)
+    try:
+        guard_door(learner_profile, "patch")
+    except MissionSequenceError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     chapter = _resolve_chapter_optional(req.chapter_id, learner_id=canonical_id)
     algorithm = chapter["algorithm"] if chapter else "binary_search"
 
     passed, order_correct, condition_correct, test_results, mistakes = (
-        grade_patch_mission(
+        verify_code_patch(
             req.ordered_block_ids, req.selected_condition_id, algorithm=algorithm
         )
     )
@@ -2160,6 +2038,10 @@ def submit_teach_mission(req: TeachMissionRequest) -> TeachMissionResponse:
     canonical_id = profile["learner_id"]
     learner_profile = _get_or_init_learner_profile(profile, persist_if_missing=True)
     _ensure_mission_fields(learner_profile)
+    try:
+        guard_door(learner_profile, "teach")
+    except MissionSequenceError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     chapter = _resolve_chapter_optional(req.chapter_id, learner_id=canonical_id)
     algorithm = chapter["algorithm"] if chapter else "binary_search"
@@ -2349,3 +2231,34 @@ def list_generated_chapters(learner_id: str) -> GeneratedChaptersListResponse:
         total_chapters=len(items),
         chapters=items,
     )
+
+
+# Names the frontend does not call. They run the same handlers as the live routes.
+app.add_api_route(
+    "/mission/teach-alex",
+    submit_teach_mission,
+    methods=["POST"],
+    response_model=TeachMissionResponse,
+    tags=["Missions"],
+)
+app.add_api_route(
+    "/progress/{learner_id}",
+    get_learner_progress,
+    methods=["GET"],
+    response_model=LearnerProgressResponse,
+    tags=["Progress"],
+)
+app.add_api_route(
+    "/reset/{learner_id}",
+    reset_learner_progress,
+    methods=["POST"],
+    response_model=ResetLearnerResponse,
+    tags=["Progress"],
+)
+app.add_api_route(
+    "/dreamer/generate",
+    run_dream_consolidation,
+    methods=["POST"],
+    response_model=DreamResponse,
+    tags=["Dreamer"],
+)
