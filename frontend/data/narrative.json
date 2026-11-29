@@ -54,7 +54,7 @@
     {
       "n": "02",
       "title": "Learning parameters",
-      "text": "Boundaries, termination, loop invariants, and pushback resistance start at different levels for Maya and Jonas. The monitor moves only what you actually practice."
+      "text": "Boundaries, termination, loop invariants, and pushback resistance change as Maya practices."
     },
     {
       "n": "03",
@@ -86,12 +86,6 @@
       "short": "Maya",
       "role": "Starts careful on edges",
       "blurb": "Maya checks where a range starts and ends. She is learning to keep a reason when a peer sounds sure."
-    },
-    {
-      "learner_id": "student_b",
-      "short": "Jonas",
-      "role": "Finds lines quickly",
-      "blurb": "Jonas spots a suspicious line fast. He is still deciding what to say when a confident peer pushes back."
     }
   ],
   "rooms": {

@@ -1,7 +1,5 @@
-"use client";
-
-import { ChallengesView } from "@/components/nova/SupportPages";
+import { redirect } from "next/navigation";
 
 export default function ChallengesPage() {
-  return <ChallengesView />;
+  redirect("/quest");
 }

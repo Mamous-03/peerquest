@@ -5,7 +5,6 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   requestHint,
   runDreamCycle,
-  sendPeerChat,
   startSession,
   submitPin,
   submitPushback,
@@ -21,6 +20,7 @@ import {
   type VerifierResult,
 } from "@/lib/api";
 import { usePeerQuest } from "@/lib/peerquest";
+import { canEnterMission, missionStory } from "@/lib/quest-story";
 
 function parseIntArrayInput(raw: string): number[] | null {
   const parts = raw
@@ -37,7 +37,16 @@ function parseIntArrayInput(raw: string): number[] | null {
 }
 
 export function LiveBossDesk({ chapterSlug }: { chapterSlug: string }) {
-  const { learnerId, roadmap, refreshAll } = usePeerQuest();
+  const { learnerId, roadmap, loading, refreshAll } = usePeerQuest();
+  const bossDoors = (roadmap?.weeks ?? []).flatMap((week) =>
+    week.missions.filter((mission) => mission.mission_type === "dreamer_boss").map((mission) => ({ week, mission })),
+  );
+  const bossDoor = bossDoors.find(({ mission }) => mission.chapter_id === chapterSlug)
+    ?? bossDoors.find(({ mission }) => mission.slug === chapterSlug);
+  const bossChapterId = roadmap?.learner.learner_id === learnerId && bossDoor &&
+    canEnterMission(bossDoor.week, bossDoor.mission)
+    ? bossDoor.mission.chapter_id
+    : undefined;
 
   const [booting, setBooting] = useState(true);
   const [deskError, setDeskError] = useState<string | null>(null);
@@ -51,7 +60,6 @@ export function LiveBossDesk({ chapterSlug }: { chapterSlug: string }) {
   const [arrayInput, setArrayInput] = useState<string>("5");
   const [targetInput, setTargetInput] = useState<string>("5");
   const [customDefense, setCustomDefense] = useState<string>("");
-  const [chatDraft, setChatDraft] = useState<string>("");
 
   const [revealedHints, setRevealedHints] = useState<HintStep[]>([]);
   const [verifierResult, setVerifierResult] = useState<VerifierResult | null>(null);
@@ -67,7 +75,10 @@ export function LiveBossDesk({ chapterSlug }: { chapterSlug: string }) {
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
   const launchFreshSession = useCallback(async () => {
+    if (!bossChapterId) return;
     setBooting(true);
+    setSession(null);
+    setChapter(null);
     setDeskError(null);
     setRevealedHints([]);
     setVerifierResult(null);
@@ -78,7 +89,7 @@ export function LiveBossDesk({ chapterSlug }: { chapterSlug: string }) {
     setDreamResp(null);
     setCustomDefense("");
     try {
-      const res = await startSession({ learner_id: learnerId, chapter_id: chapterSlug });
+      const res = await startSession({ learner_id: learnerId, chapter_id: bossChapterId });
       setSession(res.session);
       setChapter(res.chapter);
       setStepLogs([res.step_log]);
@@ -103,7 +114,7 @@ export function LiveBossDesk({ chapterSlug }: { chapterSlug: string }) {
     } finally {
       setBooting(false);
     }
-  }, [learnerId, chapterSlug]);
+  }, [learnerId, bossChapterId]);
 
   useEffect(() => {
     void launchFreshSession();
@@ -238,31 +249,20 @@ export function LiveBossDesk({ chapterSlug }: { chapterSlug: string }) {
     }
   }
 
-  async function handleChatSend(event: FormEvent) {
-    event.preventDefault();
-    if (!session || chatDraft.trim().length < 2) return;
-    const msg = chatDraft.trim();
-    setChatDraft("");
-    setBusyAction("chat");
-    setDeskError(null);
-    try {
-      const res = await sendPeerChat({ session_id: session.session_id, student_message: msg, demo_mode: false });
-      setSession(res.session);
-      setPeerMsg(res.peer_response);
-      setAiSource(res.ai_source);
-      setModelId(res.model_id);
-      setStepLogs((prev) => [...prev, res.step_log]);
-    } catch (err) {
-      setDeskError(err instanceof Error ? err.message : "Chat failed.");
-    } finally {
-      setBusyAction(null);
-    }
-  }
-
-  if (booting && !session) {
+  if ((!roadmap && loading) || (bossChapterId && booting && !session)) {
     return (
       <div className="panel">
         <p className="muted">Launching Mission 4 Escape Desk with live Python Code Verifier and Alex...</p>
+      </div>
+    );
+  }
+
+  if (!bossChapterId || !bossDoor) {
+    return (
+      <div className="panel stack-gap">
+        <h1>The final door opens through Missions</h1>
+        <p className="muted">Clear the earlier doors in your quest to reach the boss.</p>
+        <Link className="primary" href="/quest">Back to Missions</Link>
       </div>
     );
   }
@@ -284,6 +284,11 @@ export function LiveBossDesk({ chapterSlug }: { chapterSlug: string }) {
     );
   }
 
+  const story = missionStory(bossDoor.week, bossDoor.mission);
+  const questHref = `/quest?week=${bossDoor.week.week_number}`;
+  const nextQuest = roadmap?.weeks.find((week) => week.week_number > bossDoor.week.week_number && !week.locked);
+  const nextQuestHref = nextQuest ? `/quest?week=${nextQuest.week_number}` : null;
+
   return (
     <div className="stack-gap">
       <div className="spread">
@@ -291,39 +296,37 @@ export function LiveBossDesk({ chapterSlug }: { chapterSlug: string }) {
           <p className="quest-kicker" style={{ marginTop: 0 }}>
             Door 4 · Correct Alex&apos;s Dreamer-Forged Boss Code ({chapter.algorithm})
           </p>
-          <h1 className="journey-title">{chapter.title}</h1>
-          <p className="muted" style={{ marginTop: 4 }}>
-            {chapter.goal}
-          </p>
+          <h1 className="journey-title">{story.title}</h1>
+          <div className="mission-story">
+            <p className="muted">{story.scene}</p>
+            <p className="muted">{story.application}</p>
+            <p className="mission-story-task">{story.task || chapter.goal}</p>
+          </div>
         </div>
         <div className="row">
           <button type="button" className="ghost" onClick={() => void launchFreshSession()}>
             New Session
           </button>
-          <Link className="chip-btn" href="/quest">
-            Missions Map
+          <Link className="chip-btn" href={questHref}>
+            Back to the story
           </Link>
         </div>
       </div>
 
-      <section className="chase-hud">
-        <div className="chase-top">
-          <span>
-            <strong>{roadmap?.monster_name ?? "Glitch Hound"}</strong>:{" "}
-            {session.room_unlocked
-              ? "Vault Door Opened! Monster Distance: 100m"
-              : `${roadmap?.monster_distance ?? 65}m lead`}
+      <section className="quest-summary stack-gap">
+        <div className="tag-row">
+          <span className={`tag-chip ${session.conviction_pct === 0 ? "is-green" : "is-amber"}`}>
+            Alex Conviction: {session.conviction_pct}%
           </span>
-          <div className="tag-row">
-            <span className={`tag-chip ${session.conviction_pct === 0 ? "is-green" : "is-amber"}`}>
-              Alex Conviction: {session.conviction_pct}%
-            </span>
-            <span className="tag-chip">{aiSource} · {modelId}</span>
+          <span className="tag-chip">{aiSource} · {modelId}</span>
+        </div>
+        {session.room_unlocked && story.cleared ? <p>{story.cleared}</p> : null}
+        {session.room_unlocked ? (
+          <div className="row">
+            <Link className="chip-btn" href={`${questHref}&after=${bossDoor.mission.mission_number}`}>Review the final door</Link>
+            {nextQuestHref ? <Link className="primary" href={nextQuestHref}>Begin the next quest →</Link> : null}
           </div>
-        </div>
-        <div className="chase-track">
-          <div className="chase-fill" style={{ width: `${roadmap?.monster_distance ?? 65}%` }} />
-        </div>
+        ) : null}
       </section>
 
       <div className="signal-grid">
@@ -340,6 +343,16 @@ export function LiveBossDesk({ chapterSlug }: { chapterSlug: string }) {
           </div>
         ))}
       </div>
+
+      {bossDoor?.mission.review_mistakes?.length ? (
+        <details className="panel stack-gap">
+          <summary>Review your earlier mistakes</summary>
+          <p>Use these notes to choose a small test for Alex’s code.</p>
+          <ul className="recommend-list">
+            {bossDoor.mission.review_mistakes.map((mistake) => <li key={mistake}>{mistake}</li>)}
+          </ul>
+        </details>
+      ) : null}
 
       {deskError ? <div className="tag-chip is-red">{deskError}</div> : null}
 
@@ -662,8 +675,8 @@ export function LiveBossDesk({ chapterSlug }: { chapterSlug: string }) {
                     {dreamResp.blueprint.rationale}
                   </p>
                   <div className="row" style={{ marginTop: 10 }}>
-                    <Link className="primary" href={`/desk/${dreamResp.unlocked_chapter.chapter_id}`}>
-                      Launch {dreamResp.unlocked_chapter.room_name} -&gt;
+                    <Link className="primary" href={session.room_unlocked && nextQuestHref ? nextQuestHref : questHref}>
+                      {session.room_unlocked && nextQuestHref ? "Begin the next quest →" : "Back to the story"}
                     </Link>
                     <Link className="ghost" href="/progress" style={{ display: "grid", placeItems: "center" }}>
                       View Progress &amp; Deltas
@@ -690,19 +703,6 @@ export function LiveBossDesk({ chapterSlug }: { chapterSlug: string }) {
                 <small className="muted">{peerMsg.guardrail_note}</small>
               </div>
             ) : null}
-
-            <form className="stack-gap" onSubmit={handleChatSend}>
-              <input
-                type="text"
-                className="upload-input"
-                value={chatDraft}
-                onChange={(e) => setChatDraft(e.target.value)}
-                placeholder="Challenge Alex about this code..."
-              />
-              <button type="submit" className="ghost" disabled={busyAction === "chat"}>
-                {busyAction === "chat" ? "Sending..." : "Send to Alex (Nova Lite)"}
-              </button>
-            </form>
           </section>
 
           <section className="panel stack-gap">

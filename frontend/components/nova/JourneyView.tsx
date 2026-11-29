@@ -2,9 +2,12 @@
 
 import Link from "next/link";
 import { useMemo, useState, type FormEvent } from "react";
-import type { GeneratedChapterRecord, RoadmapWeek } from "@/lib/api";
+import type { GeneratedChapterRecord } from "@/lib/api";
 import { usePeerQuest } from "@/lib/peerquest";
+import { questOpening } from "@/lib/quest-story";
 import { Icon } from "./Icons";
+
+const lectureWeeks = Array.from({ length: 16 }, (_, index) => `Week ${index + 1}`);
 
 type WeekFilter = "all" | "unlocked" | "completed" | "locked";
 
@@ -110,13 +113,12 @@ function CompanionBotSvg() {
 }
 
 export function JourneyView() {
-  const { learnerId, roadmap, progress, loading, backendOnline, uploadLectureFiles } = usePeerQuest();
+  const { learnerId, roadmap, loading, backendOnline, uploadLectureFiles } = usePeerQuest();
   const [filter, setFilter] = useState<WeekFilter>("all");
 
   const [slidesFile, setSlidesFile] = useState<File | null>(null);
   const [exerciseFile, setExerciseFile] = useState<File | null>(null);
-  const [weekLabel, setWeekLabel] = useState("Week 2");
-  const [theme, setTheme] = useState("Suchstrukturen Vault");
+  const [lectureWeek, setLectureWeek] = useState("");
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [lastGenerated, setLastGenerated] = useState<GeneratedChapterRecord | null>(null);
@@ -127,17 +129,16 @@ export function JourneyView() {
     [weeks, filter],
   );
 
-  const monsterDistance = roadmap?.monster_distance ?? 65;
-  const escapedVault = roadmap?.escaped_vault ?? false;
   const completedMissions = roadmap?.completed_count ?? 0;
   const totalMissions = roadmap?.total_missions ?? 4;
-  const completionPct = roadmap?.completion_pct ?? 0;
 
-  const activeWeek = weeks.find((w) => !w.locked && w.missions.length > 0) ?? weeks[0] ?? null;
-  const nextMission =
-    activeWeek?.missions.find((m) => m.status === "unlocked") ??
-    activeWeek?.missions[0] ??
-    null;
+  const activeWeek = weeks.find((week) => !week.locked && week.missions.some((mission) => mission.status === "unlocked"))
+    ?? weeks.find((week) => !week.locked && week.missions.length > 0);
+  const activeQuestHref = activeWeek ? `/quest?week=${activeWeek.week_number}` : "/quest";
+  const storyStarted = activeWeek?.missions.some((mission) => mission.status === "completed");
+  const generatedWeek = lastGenerated
+    ? weeks.find((week) => week.missions.some((mission) => mission.chapter_id === lastGenerated.chapter_id))
+    : undefined;
 
   async function handleGenerateSubmit(event: FormEvent) {
     event.preventDefault();
@@ -154,8 +155,7 @@ export function JourneyView() {
         formData.append("exercise_file", exerciseFile);
       }
       formData.append("learner_id", learnerId);
-      formData.append("week_label", weekLabel.trim() || "Week 2");
-      formData.append("theme", theme.trim() || "Suchstrukturen Vault");
+      formData.append("week_label", lectureWeek);
       formData.append("demo_mode", "false");
 
       const created = await uploadLectureFiles(formData);
@@ -167,15 +167,6 @@ export function JourneyView() {
     }
   }
 
-  function missionHref(week: RoadmapWeek): string {
-    const next = week.missions.find((m) => m.status === "unlocked") ?? week.missions[0];
-    if (!next) return "/quest";
-    if (next.mission_type === "dreamer_boss") {
-      return `/desk/${next.chapter_id}`;
-    }
-    return `/play?week=${week.week_number}&mission=${next.mission_id}&chapter=${next.chapter_id}`;
-  }
-
   return (
     <div className="quest-page">
       <header className="quest-head">
@@ -183,51 +174,135 @@ export function JourneyView() {
           <h1 className="journey-title">
             Your Learning <em>Journey</em>
           </h1>
-          <p className="quest-course">{roadmap?.course ?? "TUM CIT · Grundlagen: Algorithmen und Datenstrukturen (IN0007)"}</p>
+          <p className="quest-course">
+            {roadmap?.course.replace(/^TUM CIT\s*·\s*/, "") ?? "Grundlagen: Algorithmen und Datenstrukturen (IN0007)"}
+          </p>
           <p className="quest-kicker">Quest. Reflect. Conquer.</p>
         </div>
-        <div className="pills" aria-label="Live Adventure Telemetry">
-          <span className="pill-btn">
-            <Icon name="flame" size={14} /> {roadmap?.storyline_title ?? "Escape the Glitch Vault"}
-          </span>
-          <span className="pill-btn">
-            <Icon name="bolt" size={14} /> {escapedVault ? "Escaped!" : `${monsterDistance}m safe lead`}
-          </span>
-          <span className="pill-btn">
-            {completedMissions}/{totalMissions} Doors
-          </span>
-        </div>
+        <dl className="quest-readout" aria-label="Quest status">
+          <div>
+            <dt>Story</dt>
+            <dd>{roadmap?.storyline_title ?? "Escape the Glitch Vault"}</dd>
+          </div>
+          <div>
+            <dt>Doors cleared</dt>
+            <dd>{completedMissions} of {totalMissions}</dd>
+          </div>
+        </dl>
       </header>
 
-      <div className="quest-banner" aria-hidden="true">
-        <svg viewBox="0 0 640 88" preserveAspectRatio="xMidYMax meet">
-          <path d="M0 70 L80 46 L140 62 L210 28 L280 58 L360 22 L430 50 L520 18 L640 54 L640 88 L0 88 Z" fill="#2a2158" />
-          <path d="M0 78 L120 58 L200 74 L300 40 L390 66 L500 36 L640 62 L640 88 L0 88 Z" fill="#3b2d78" />
-          <circle cx="560" cy="24" r="16" fill="#7c5cff" opacity="0.85" />
-          <path d="M300 40 v-16" stroke="#e9d5ff" strokeWidth="2" />
-          <path d="M300 24 l8 5 -8 2z" fill="#e9d5ff" />
-        </svg>
-      </div>
+      <details className="panel upload-box">
+        <summary className="upload-toggle">
+          <span className="upload-toggle-copy">
+            <span className="upload-title">Journey begins Here</span>
+            <span className="muted">Upload lecture slides</span>
+          </span>
+          <span className="upload-toggle-action" aria-hidden="true">
+            <span className="upload-expand">+ Expand</span>
+            <span className="upload-minimize">− Minimize</span>
+          </span>
+        </summary>
+        <div className="upload-content stack-gap">
+          <div className="spread">
+            <div>
+              <p className="muted">
+                Parses your slides here DE/EN (<code>.pdf</code>, <code>.txt</code>, <code>.md</code>)
+              </p>
+            </div>
+            <span className="tag-chip is-green">Up to 120 pages</span>
+          </div>
+
+          <form className="stack-gap" onSubmit={handleGenerateSubmit}>
+            <div className="grid-2">
+              <div className="upload-field">
+                <label htmlFor="slides-file">1. Lecture Slides</label>
+                <input
+                  id="slides-file"
+                  type="file"
+                  accept=".pdf,.txt,.md"
+                  className="upload-input"
+                  onChange={(e) => setSlidesFile(e.target.files?.[0] ?? null)}
+                />
+              </div>
+              <div className="upload-field">
+                <label htmlFor="exercise-file">2. Exercise Sheet (optional)</label>
+                <input
+                  id="exercise-file"
+                  type="file"
+                  accept=".pdf,.txt,.md"
+                  className="upload-input"
+                  onChange={(e) => setExerciseFile(e.target.files?.[0] ?? null)}
+                />
+              </div>
+            </div>
+
+            <div className="upload-field upload-week">
+              <label htmlFor="lecture-week">Which lecture week are these slides for?</label>
+              <select
+                id="lecture-week"
+                className="upload-input"
+                value={lectureWeek}
+                onChange={(event) => setLectureWeek(event.target.value)}
+                disabled={uploading}
+                required
+              >
+                <option value="" disabled>Select a week</option>
+                {lectureWeeks.map((week) => <option key={week}>{week}</option>)}
+              </select>
+            </div>
+
+            {uploadError ? <p className="tag-chip is-red">{uploadError}</p> : null}
+
+            <div className="row">
+              <button type="submit" className="primary" disabled={uploading || loading || !backendOnline}>
+                {uploading ? "Parsing PDF & Generating Storyline..." : "Start the Quest!"}
+              </button>
+              <span className="muted">Demo: Lecture 6 Suchstrukturen + Aufgabenblatt 7</span>
+            </div>
+          </form>
+
+          {lastGenerated ? (
+            <div className="panel" style={{ background: "#121024" }}>
+              <div className="spread">
+                <strong>
+                  Created for {lastGenerated.week_label} · {lastGenerated.storyline.chapter_title} ({lastGenerated.parsed_summary.slide_count} pages)
+                </strong>
+                <span className="tag-chip is-green">
+                  {lastGenerated.ai_source} · {lastGenerated.parsed_summary.matched_algorithm}
+                </span>
+              </div>
+              <p className="muted" style={{ marginTop: 6 }}>
+                {lastGenerated.storyline.storyline_hook}
+              </p>
+              <div className="tag-row" style={{ marginTop: 10 }}>
+                {lastGenerated.parsed_summary.extracted_topics.map((topic) => (
+                  <span key={topic} className="tag-chip">
+                    {topic}
+                  </span>
+                ))}
+                {lastGenerated.s3_key ? (
+                  <span className="tag-chip is-amber">Stored: {lastGenerated.storage_backend.toUpperCase()}</span>
+                ) : null}
+              </div>
+              <div className="row" style={{ marginTop: 12 }}>
+                {generatedWeek && !generatedWeek.locked ? (
+                  <Link className="primary" href={`/quest?week=${generatedWeek.week_number}`}>Open generated quest →</Link>
+                ) : (
+                  <p className="muted">Your quest is saved. Clear the previous quest’s final door to open it.</p>
+                )}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </details>
 
       <div className="journey-layout">
         <div className="stack-gap">
-          <section className="chase-hud">
-            <div className="chase-top">
-              <div>
-                <p className="eyebrow">{roadmap?.monster_name ?? "The Off-by-One Glitch Hound"}</p>
-                <strong>
-                  {escapedVault
-                    ? "Vault Exit Reached — Alex conceded and Glitch Hound locked out!"
-                    : `Week 1 Escape Progress: ${completionPct}% · Monster distance: ${monsterDistance}m / 100m`}
-                </strong>
-              </div>
-              <Link className="primary" href={activeWeek ? missionHref(activeWeek) : "/quest"}>
-                {nextMission ? `Continue: ${nextMission.title} ->` : "Open 4-Door Map ->"}
-              </Link>
-            </div>
-            <div className="chase-track" aria-label="Glitch Hound escape distance">
-              <div className="chase-fill" style={{ width: `${monsterDistance}%` }} />
-            </div>
+          <section className="quest-summary spread">
+            {activeWeek ? <p className="muted">{questOpening(activeWeek)}</p> : null}
+            <Link className="primary" href={activeQuestHref}>
+              {activeWeek?.status === "completed" ? "Revisit the story" : storyStarted ? "Continue the story" : "Begin the story"} →
+            </Link>
           </section>
 
           <div className="filter-bar" role="tablist" aria-label="Filter course weeks">
@@ -259,6 +334,9 @@ export function JourneyView() {
           ) : (
             <div className="chapter-grid">
               {visibleWeeks.map((week) => {
+                const sourceWeek = roadmap?.generated_chapters.find((chapter) =>
+                  chapter.chapter_id === week.missions[0]?.chapter_id,
+                )?.week_label;
                 const weekDone = week.missions.filter((m) => m.status === "completed").length;
                 const weekTotal = Math.max(1, week.missions.length);
                 const weekPct = week.missions.length ? Math.round((weekDone / weekTotal) * 100) : 0;
@@ -277,7 +355,7 @@ export function JourneyView() {
                             <Icon name={week.week_number === 1 ? "search" : week.locked ? "lock" : "nodes"} />
                           </span>
                           <div className="chapter-copy">
-                            <p className="eyebrow">Week {week.week_number}</p>
+                            <p className="eyebrow">{sourceWeek ? `Lecture ${sourceWeek}` : `Week ${week.week_number}`}</p>
                             <h3>{week.title}</h3>
                           </div>
                         </div>
@@ -285,7 +363,7 @@ export function JourneyView() {
                           {week.status === "completed" ? "Completed" : week.locked ? "Locked" : "Unlocked"}
                         </span>
                       </div>
-                      <p className="muted">{week.subtitle}</p>
+                      <p className="muted">{questOpening(week)}</p>
                       <div className="meter-row">
                         <div className="bar">
                           <span style={{ width: `${weekPct}%` }} />
@@ -297,11 +375,13 @@ export function JourneyView() {
                       {!week.locked ? (
                         <div className="row">
                           <Link className="primary wide" href={`/quest?week=${week.week_number}`}>
-                            Open Week {week.week_number} Missions -&gt;
+                            {week.status === "completed" ? "Revisit quest" : "Open quest"} →
                           </Link>
                         </div>
                       ) : (
-                        <p className="muted">Upload lecture slides on the right to unlock a custom AI week right away.</p>
+                        <p className="muted">{week.missions.length
+                          ? "Clear the previous quest’s final door to open this quest."
+                          : "Upload lecture slides above to add a custom quest."}</p>
                       )}
                     </div>
                   </article>
@@ -309,110 +389,6 @@ export function JourneyView() {
               })}
             </div>
           )}
-
-          <section className="panel upload-box">
-            <div className="spread">
-              <div>
-                <p className="kicker">Live Slide &amp; Sheet Parser (Non-AI pypdf + Nova)</p>
-                <h2>Upload University Lecture PDF or Text</h2>
-                <p className="muted">
-                  Parses TUM German/English slides (`.pdf`, `.txt`, `.md`), stores notes in S3, and builds 4 playable Glitch Vault doors.
-                </p>
-              </div>
-              <span className="tag-chip is-green">Up to 120 pages</span>
-            </div>
-
-            <form className="stack-gap" onSubmit={handleGenerateSubmit}>
-              <div className="grid-2">
-                <div className="upload-field">
-                  <label htmlFor="slides-file">1. Lecture Slides (.pdf, .txt, .md)</label>
-                  <input
-                    id="slides-file"
-                    type="file"
-                    accept=".pdf,.txt,.md"
-                    className="upload-input"
-                    onChange={(e) => setSlidesFile(e.target.files?.[0] ?? null)}
-                  />
-                </div>
-                <div className="upload-field">
-                  <label htmlFor="exercise-file">2. Exercise Sheet (optional .pdf, .txt, .md)</label>
-                  <input
-                    id="exercise-file"
-                    type="file"
-                    accept=".pdf,.txt,.md"
-                    className="upload-input"
-                    onChange={(e) => setExerciseFile(e.target.files?.[0] ?? null)}
-                  />
-                </div>
-              </div>
-
-              <div className="grid-2">
-                <div className="upload-field">
-                  <label htmlFor="week-label">Chapter / Week Label</label>
-                  <input
-                    id="week-label"
-                    type="text"
-                    value={weekLabel}
-                    onChange={(e) => setWeekLabel(e.target.value)}
-                    className="upload-input"
-                  />
-                </div>
-                <div className="upload-field">
-                  <label htmlFor="theme-name">Storyline Vault Theme</label>
-                  <input
-                    id="theme-name"
-                    type="text"
-                    value={theme}
-                    onChange={(e) => setTheme(e.target.value)}
-                    className="upload-input"
-                  />
-                </div>
-              </div>
-
-              {uploadError ? <p className="tag-chip is-red">{uploadError}</p> : null}
-
-              <div className="row">
-                <button type="submit" className="primary" disabled={uploading || !backendOnline}>
-                  {uploading ? "Parsing PDF & Generating Storyline..." : "Generate 4-Mission Chapter"}
-                </button>
-                <span className="muted">
-                  Try uploading <code>content/demo_lectures/IN0007_Ch06_Suchstrukturen.pdf</code> +{" "}
-                  <code>IN0007_Aufgabenblatt_07.pdf</code>.
-                </span>
-              </div>
-            </form>
-
-            {lastGenerated ? (
-              <div className="panel" style={{ background: "#121024" }}>
-                <div className="spread">
-                  <strong>
-                    Generated: {lastGenerated.storyline.chapter_title} ({lastGenerated.parsed_summary.slide_count} pages)
-                  </strong>
-                  <span className="tag-chip is-green">
-                    {lastGenerated.ai_source} · {lastGenerated.parsed_summary.matched_algorithm}
-                  </span>
-                </div>
-                <p className="muted" style={{ marginTop: 6 }}>
-                  {lastGenerated.storyline.storyline_hook}
-                </p>
-                <div className="tag-row" style={{ marginTop: 10 }}>
-                  {lastGenerated.parsed_summary.extracted_topics.map((topic) => (
-                    <span key={topic} className="tag-chip">
-                      {topic}
-                    </span>
-                  ))}
-                  {lastGenerated.s3_key ? (
-                    <span className="tag-chip is-amber">Stored: {lastGenerated.storage_backend.toUpperCase()}</span>
-                  ) : null}
-                </div>
-                <div className="row" style={{ marginTop: 12 }}>
-                  <Link className="primary" href="/quest?week=2">
-                    Play Generated Chapter Now -&gt;
-                  </Link>
-                </div>
-              </div>
-            ) : null}
-          </section>
         </div>
 
         <aside className="stack-gap">
@@ -424,54 +400,10 @@ export function JourneyView() {
             <p className="muted">
               Your AI classmate in TUM IN0007. Teach Alex the real invariant in Door 3, then break Alex&apos;s buggy code in Door 4!
             </p>
-            <Link className="primary wide" href={activeWeek ? missionHref(activeWeek) : "/quest"}>
-              Enter Active Door -&gt;
-            </Link>
-            <Link className="ghost wide" href="/peer" style={{ display: "grid", placeItems: "center" }}>
-              Chat with Alex Now
+            <Link className="primary wide" href={activeQuestHref}>
+              Open the story →
             </Link>
           </section>
-
-          <section className="panel stack-gap">
-            <div className="spread">
-              <h2>Your Stats</h2>
-              <span className="tag-chip">{roadmap?.learner.recommended_path === "fold_to_peer" ? "Path B" : "Path A"}</span>
-            </div>
-            <p className="muted">{roadmap?.learner.display_name ?? "Maya"}</p>
-            <div className="meter-row">
-              <span>Sessions Cleared</span>
-              <strong>{progress?.sessions_completed ?? 0}</strong>
-            </div>
-            <div className="meter-row">
-              <span>False-Positive Pins</span>
-              <strong>{progress?.total_false_positives ?? 0}</strong>
-            </div>
-            <div className="meter-row">
-              <span>Hints Used</span>
-              <strong>{progress?.total_hints_used ?? 0}</strong>
-            </div>
-            <Link href="/progress" className="chip-btn" style={{ textAlign: "center" }}>
-              Full Progress &amp; S3 Notes -&gt;
-            </Link>
-          </section>
-
-          {roadmap?.dreamer_flaw_choice ? (
-            <section className="panel stack-gap">
-              <div className="spread">
-                <h2>Dreamer&apos;s Next Trap</h2>
-                <span className="tag-chip is-amber">{roadmap.dreamer_flaw_choice.source}</span>
-              </div>
-              <strong>{roadmap.dreamer_flaw_choice.next_chapter_title}</strong>
-              <p className="muted">{roadmap.dreamer_flaw_choice.reason}</p>
-              <ul className="recommend-list">
-                {roadmap.dreamer_flaw_choice.based_on_mistakes.slice(0, 3).map((item) => (
-                  <li key={item} style={{ fontSize: "0.8rem" }}>
-                    {item}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ) : null}
         </aside>
       </div>
     </div>

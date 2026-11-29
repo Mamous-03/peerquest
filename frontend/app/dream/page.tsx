@@ -1,46 +1,18 @@
 "use client";
 
-import Link from "next/link";
 import { usePeerQuest } from "@/lib/peerquest";
 
 export default function DreamPage() {
-  const { roadmap, progress } = usePeerQuest();
-  const choice = roadmap?.dreamer_flaw_choice;
+  const { progress } = usePeerQuest();
 
   return (
     <div className="stack-gap">
       <header className="journey-head">
         <div>
-          <h1 className="journey-title">Dreamer Memory &amp; Boss Forge</h1>
-          <p className="muted">
-            Dreamer prunes stale logs behind the scenes, tracks mistakes across Missions 1 to 3, and assigns Alex&apos;s Mission 4 Boss flaw.
-          </p>
+          <h1 className="journey-title">Dreamer History</h1>
+          <p className="muted">Review what you learned in completed Boss sessions.</p>
         </div>
-        {choice ? (
-          <Link className="primary" href={`/desk/${choice.next_chapter_id}`}>
-            Launch {choice.next_chapter_title} -&gt;
-          </Link>
-        ) : null}
       </header>
-
-      {choice ? (
-        <section className="panel stack-gap">
-          <div className="spread">
-            <h2>Current Boss Assignment</h2>
-            <span className="tag-chip is-amber">{choice.source}</span>
-          </div>
-          <strong>{choice.next_chapter_title}</strong>
-          <p className="muted">Focus: {choice.chosen_flaw_focus}</p>
-          <p>{choice.reason}</p>
-          <div className="tag-row">
-            {choice.based_on_mistakes.map((m) => (
-              <span key={m} className="tag-chip">
-                {m}
-              </span>
-            ))}
-          </div>
-        </section>
-      ) : null}
 
       <section className="panel stack-gap">
         <h2>Consolidated Dream Blueprints ({progress?.recent_dreams.length ?? 0})</h2>
@@ -59,7 +31,7 @@ export default function DreamPage() {
             </div>
           ))
         ) : (
-          <p className="muted">Finish a Boss Door session in Challenges to trigger Dreamer Nova Pro consolidation.</p>
+          <p className="muted">Finish the final door in Missions to review what you learned.</p>
         )}
       </section>
     </div>

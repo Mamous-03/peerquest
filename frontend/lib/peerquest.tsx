@@ -25,11 +25,10 @@ import {
   type NotesListResponse,
 } from "@/lib/api";
 
-const LEARNER_STORAGE_KEY = "peerquest-active-learner";
+const DEMO_LEARNER_ID: LearnerId = "student_a";
 
 type PeerQuestContextValue = {
   learnerId: LearnerId;
-  setLearnerId: (id: LearnerId) => void;
   health: HealthResponse | null;
   chaptersData: ChaptersResponse | null;
   roadmap: LearnerRoadmapResponse | null;
@@ -39,7 +38,7 @@ type PeerQuestContextValue = {
   resetting: boolean;
   backendOnline: boolean;
   error: string | null;
-  refreshAll: (targetLearner?: LearnerId) => Promise<void>;
+  refreshAll: () => Promise<void>;
   resetDemo: () => Promise<void>;
   uploadLectureFiles: (formData: FormData) => Promise<GeneratedChapterRecord>;
 };
@@ -47,7 +46,6 @@ type PeerQuestContextValue = {
 const PeerQuestContext = createContext<PeerQuestContextValue | null>(null);
 
 export function PeerQuestProvider({ children }: { children: ReactNode }) {
-  const [learnerId, setLearnerIdState] = useState<LearnerId>("student_a");
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [chaptersData, setChaptersData] = useState<ChaptersResponse | null>(null);
   const [roadmap, setRoadmap] = useState<LearnerRoadmapResponse | null>(null);
@@ -58,86 +56,61 @@ export function PeerQuestProvider({ children }: { children: ReactNode }) {
   const [backendOnline, setBackendOnline] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const refreshAll = useCallback(async () => {
+    setLoading(true);
     try {
-      const saved = sessionStorage.getItem(LEARNER_STORAGE_KEY);
-      if (saved === "student_a" || saved === "student_b") {
-        setLearnerIdState(saved);
-      }
-    } catch {
-      // Ignore unavailable storage.
+      const [h, ch, rm, prog, n] = await Promise.all([
+        fetchHealth(),
+        fetchChapters(),
+        fetchRoadmap(DEMO_LEARNER_ID),
+        fetchProgress(DEMO_LEARNER_ID),
+        fetchNotes(DEMO_LEARNER_ID),
+      ]);
+      setHealth(h);
+      setChaptersData(ch);
+      setRoadmap(rm);
+      setProgress(prog);
+      setNotes(n);
+      setBackendOnline(true);
+      setError(null);
+    } catch (err) {
+      setBackendOnline(false);
+      setError(err instanceof Error ? err.message : "Failed to connect to backend.");
+    } finally {
+      setLoading(false);
     }
   }, []);
 
-  const refreshAll = useCallback(
-    async (targetLearner?: LearnerId) => {
-      const activeId = targetLearner ?? learnerId;
-      setLoading(true);
-      try {
-        const [h, ch, rm, prog, n] = await Promise.all([
-          fetchHealth(),
-          fetchChapters(),
-          fetchRoadmap(activeId),
-          fetchProgress(activeId),
-          fetchNotes(activeId),
-        ]);
-        setHealth(h);
-        setChaptersData(ch);
-        setRoadmap(rm);
-        setProgress(prog);
-        setNotes(n);
-        setBackendOnline(true);
-        setError(null);
-      } catch (err) {
-        setBackendOnline(false);
-        setError(err instanceof Error ? err.message : "Failed to connect to backend.");
-      } finally {
-        setLoading(false);
-      }
-    },
-    [learnerId],
-  );
-
   useEffect(() => {
-    void refreshAll(learnerId);
-  }, [learnerId, refreshAll]);
-
-  const setLearnerId = useCallback((id: LearnerId) => {
-    setLearnerIdState(id);
-    try {
-      sessionStorage.setItem(LEARNER_STORAGE_KEY, id);
-    } catch {
-      // Ignore storage error.
-    }
-  }, []);
+    void refreshAll();
+  }, [refreshAll]);
 
   const resetDemo = useCallback(async () => {
     setResetting(true);
     setError(null);
     try {
-      await resetLearner(learnerId);
-      await refreshAll(learnerId);
+      await resetLearner(DEMO_LEARNER_ID);
+      await refreshAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Reset failed.");
     } finally {
       setResetting(false);
     }
-  }, [learnerId, refreshAll]);
+  }, [refreshAll]);
 
   const uploadLectureFiles = useCallback(
     async (formData: FormData) => {
       const created = await generateChapterFromUploads(formData);
-      await refreshAll(learnerId);
+      await refreshAll();
       return created;
     },
-    [learnerId, refreshAll],
+    [refreshAll],
   );
 
   return (
     <PeerQuestContext.Provider
       value={{
-        learnerId,
-        setLearnerId,
+        learnerId: DEMO_LEARNER_ID,
         health,
         chaptersData,
         roadmap,

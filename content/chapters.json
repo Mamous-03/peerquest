@@ -38,43 +38,6 @@
           "reason_stale": null
         }
       ]
-    },
-    {
-      "learner_id": "student_b",
-      "display_name": "Jonas (Path B · Pushback Risk)",
-      "role_label": "Path B Demo Profile",
-      "description": "Locates bugs quickly, yet folds when a confident peer offers a plausible-sounding excuse.",
-      "recommended_path": "fold_to_peer",
-      "initial_mastery": {
-        "Binary Search Boundaries": 46,
-        "Insertion Sort Edge Cases": 40,
-        "Loop Invariant Discipline": 38,
-        "Loop Termination Proofs": 36,
-        "Pushback Resistance": 32
-      },
-      "seeded_noisy_logs": [
-        {
-          "log_id": "seed-b-1",
-          "session_ref": "Session #1 · 3 days ago",
-          "text": "[Session #1 · 3 days ago] Confused 0-based index bounds on off-by-one drill (STALE — corrected in Session #2)",
-          "is_stale": true,
-          "reason_stale": "Superseded by accurate 0-based indexing in Session #2."
-        },
-        {
-          "log_id": "seed-b-2",
-          "session_ref": "Session #2 · Yesterday",
-          "text": "[Session #2 · Yesterday] Contradiction: claimed termination proof was obvious yet agreed to remove <= guard",
-          "is_stale": true,
-          "reason_stale": "Contradictory confidence claim resolved in favor of observed pushback behavior."
-        },
-        {
-          "log_id": "seed-b-3",
-          "session_ref": "Session #2 · Yesterday",
-          "text": "[Session #2 · Yesterday] Deferred when AI peer argued an edge case looked safe without checking proof",
-          "is_stale": false,
-          "reason_stale": null
-        }
-      ]
     }
   ],
   "chapters": [

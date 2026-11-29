@@ -14,6 +14,7 @@ from boto3.dynamodb.conditions import Key
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from dotenv import dotenv_values
+from pydantic import ValidationError
 
 from backend.schemas import (
     DreamHistoryItemSchema,
@@ -317,7 +318,8 @@ class PeerQuestStore:
         if self.storage_mode == "dynamodb" and self._table is not None:
             try:
                 resp = self._table.get_item(
-                    Key={"pk": f"LEARNER#{learner_id}", "sk": "PROFILE"}
+                    Key={"pk": f"LEARNER#{learner_id}", "sk": "PROFILE"},
+                    ConsistentRead=True,
                 )
                 item = resp.get("Item")
                 if item is not None:
@@ -384,8 +386,13 @@ class PeerQuestStore:
                     ScanIndexForward=False,
                     Limit=limit,
                 )
-                items = [_strip_keys(item) for item in resp.get("Items", [])]
-                return [DreamHistoryItemSchema.model_validate(item) for item in items]
+                history = []
+                for item in resp.get("Items", []):
+                    try:
+                        history.append(DreamHistoryItemSchema.model_validate(_strip_keys(item)))
+                    except ValidationError:
+                        logger.warning("Skipped a Dreamer history record incompatible with this build.")
+                return history
             except (BotoCoreError, ClientError) as exc:
                 self._fallback_ddb_to_memory("list_dream_history", exc)
 

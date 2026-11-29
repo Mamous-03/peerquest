@@ -12,8 +12,8 @@ export function NeedStudent({ children }: { children: ReactNode }) {
       <section className="narrow">
         <div className="card stack">
           <p className="kicker">Tonight</p>
-          <h1>Choose who is studying.</h1>
-          <p>Maya and Jonas start from different places. The rooms, the draft, and Alex are the same.</p>
+          <h1>Start your study session.</h1>
+          <p>Join Maya and Alex at the study desk.</p>
           <Link className="btn btn-primary" href="/tonight">
             Go to tonight
           </Link>

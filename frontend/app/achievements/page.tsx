@@ -1,7 +1,5 @@
-"use client";
-
-import { AchievementsView } from "@/components/nova/SupportPages";
+import { redirect } from "next/navigation";
 
 export default function AchievementsPage() {
-  return <AchievementsView />;
+  redirect("/progress");
 }

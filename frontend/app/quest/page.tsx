@@ -2,258 +2,170 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
-import type { RoadmapMission } from "@/lib/api";
+import { Suspense } from "react";
 import { usePeerQuest } from "@/lib/peerquest";
+import { canEnterMission, missionDestination, missionStory, questOpening } from "@/lib/quest-story";
 
-function DoorArt({ type, active }: { type: RoadmapMission["mission_type"]; active: boolean }) {
-  const accent =
-    type === "trace"
-      ? "#38bdf8"
-      : type === "patch"
-        ? "#c084fc"
-        : type === "teach_alex"
-          ? "#34d399"
-          : "#f43f5e";
-
-  return (
-    <div className="door-art">
-      <svg viewBox="0 0 360 150" width="100%" height="100%" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-        <defs>
-          <linearGradient id={`bg-${type}`} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#160f36" />
-            <stop offset="100%" stopColor={active ? "#2d195e" : "#120d26"} />
-          </linearGradient>
-        </defs>
-        <rect width="360" height="150" fill={`url(#bg-${type})`} />
-        <path d="M0 124 L70 92 L130 112 L195 72 L265 104 L360 66 L360 150 L0 150 Z" fill="#0b081b" opacity="0.7" />
-        <circle cx="180" cy="72" r={active ? 34 : 26} fill="none" stroke={accent} strokeWidth="2.5" opacity="0.85" />
-        <circle cx="180" cy="72" r={active ? 18 : 14} fill={accent} opacity="0.24" />
-        <path d="M168 72 h24 M180 60 v24" stroke={accent} strokeWidth="2.4" strokeLinecap="round" />
-      </svg>
-    </div>
-  );
-}
-
-function missionDestination(weekNumber: number, mission: RoadmapMission): string {
-  if (mission.mission_type === "dreamer_boss") {
-    return `/desk/${mission.chapter_id}`;
-  }
-  return `/play?week=${weekNumber}&mission=${mission.mission_id}&chapter=${mission.chapter_id}`;
-}
-
-function QuestCarouselInner() {
+function QuestStory() {
   const searchParams = useSearchParams();
-  const requestedWeek = Number(searchParams.get("week") || "1");
-  const { roadmap, loading } = usePeerQuest();
+  const { roadmap, loading, backendOnline } = usePeerQuest();
+  const requestedWeek = Number(searchParams.get("week"));
+  const quests = roadmap?.weeks.filter((week) => week.missions.length > 0) ?? [];
+  const weeks = quests.filter((week) => !week.locked);
+  const current = weeks.find((week) => week.status === "unlocked") ?? weeks.at(-1);
+  const week = quests.find((quest) => quest.week_number === requestedWeek) ?? current;
 
-  const playableWeeks = (roadmap?.weeks ?? []).filter((w) => !w.locked && w.missions.length > 0);
-  const [selectedWeekNum, setSelectedWeekNum] = useState<number>(requestedWeek || 1);
-  const [activeIndex, setActiveIndex] = useState<number>(0);
+  if (loading && !roadmap) return <p className="panel">Loading your story…</p>;
 
-  useEffect(() => {
-    if (requestedWeek && playableWeeks.some((w) => w.week_number === requestedWeek)) {
-      setSelectedWeekNum(requestedWeek);
-    }
-  }, [requestedWeek, playableWeeks.length]);
-
-  const activeWeek =
-    playableWeeks.find((w) => w.week_number === selectedWeekNum) ?? playableWeeks[0] ?? null;
-  const missions = activeWeek?.missions ?? [];
-
-  useEffect(() => {
-    if (!missions.length) return;
-    const firstUnlockedIdx = missions.findIndex((m) => m.status === "unlocked");
-    setActiveIndex(firstUnlockedIdx >= 0 ? firstUnlockedIdx : 0);
-  }, [activeWeek?.week_number, missions.length]);
-
-  if (loading && !roadmap) {
+  if (!roadmap && !backendOnline) {
     return (
-      <div className="panel">
-        <p className="muted">Loading 4-door Glitch Vault carousel...</p>
+      <div className="panel stack-gap">
+        <h1>Couldn’t load your quests</h1>
+        <p className="muted">Use Reconnect above to try again.</p>
       </div>
     );
   }
 
-  if (!activeWeek || missions.length === 0) {
+  if (!week) {
     return (
       <div className="panel stack-gap">
-        <h2>No Unlocked Missions Found</h2>
-        <Link className="primary" href="/">
-          Return to My Quest -&gt;
+        <h1>No quests available yet</h1>
+        <Link className="primary" href="/">Back to My Quest</Link>
+      </div>
+    );
+  }
+
+  if (week.locked) {
+    return (
+      <div className="panel stack-gap">
+        <h1>This quest is still locked</h1>
+        <p className="muted">Clear the previous quest’s final door to continue.</p>
+        <Link className="primary" href={current ? `/quest?week=${current.week_number}` : "/"}>
+          Return to your current quest
         </Link>
       </div>
     );
   }
 
-  const safeIdx = Math.min(activeIndex, missions.length - 1);
-  const centerMission = missions[safeIdx];
-  const prevIdx = (safeIdx - 1 + missions.length) % missions.length;
-  const nextIdx = (safeIdx + 1) % missions.length;
-  const slots = [
-    { mission: missions[prevIdx], idx: prevIdx, pos: "is-side" },
-    { mission: centerMission, idx: safeIdx, pos: "is-active" },
-    { mission: missions[nextIdx], idx: nextIdx, pos: "is-side" },
-  ];
+  const finishedDoor = week.missions.find((mission) =>
+    mission.mission_number === Number(searchParams.get("after")) && mission.status === "completed",
+  );
+  if (finishedDoor) {
+    const story = missionStory(week, finishedDoor);
+    return (
+      <section className="quest-scene" data-mission={finishedDoor.mission_type} aria-labelledby="quest-scene-title">
+        <div className="quest-scene-copy">
+          <p className="quest-kicker">After Door {finishedDoor.mission_number}</p>
+          <h1 id="quest-scene-title">{story.title}</h1>
+          <p>{finishedDoor.practice?.outcome === "walkthrough" ? story.assisted : story.cleared}</p>
+          <div className="exam-recall">
+            <h2>Exam review</h2>
+            <p>{story.recall.question}</p>
+            <details>
+              <summary>Reveal the answer</summary>
+              <p>{story.recall.answer}</p>
+            </details>
+          </div>
+          <div className="row">
+            <Link className="primary" href={`/quest?week=${week.week_number}`}>Follow the trail →</Link>
+            <Link className="chip-btn" href={missionDestination(week, finishedDoor)}>
+              {finishedDoor.practice?.outcome ? "See worked solution" : "Revisit this door"}
+            </Link>
+          </div>
+        </div>
+        <div className="quest-scene-art" aria-hidden="true" />
+      </section>
+    );
+  }
 
-  const completedInWeek = missions.filter((m) => m.status === "completed").length;
-  const weekPct = Math.round((completedInWeek / missions.length) * 100);
+  const next = week.missions.find((mission) => mission.status === "unlocked" && canEnterMission(week, mission));
+  const completed = week.missions.filter((mission) => mission.status === "completed");
+  const story = next ? missionStory(week, next) : null;
+  const finale = completed.find((mission) => mission.mission_type === "dreamer_boss");
+  const allCleared = completed.length === week.missions.length;
+  const nextQuest = weeks.find((quest) => quest.week_number > week.week_number);
 
   return (
     <div className="missions-hud">
       <header className="missions-topbar">
         <div>
-          <p className="quest-kicker" style={{ marginTop: 0 }}>
-            {roadmap?.storyline_title ?? "Escape the Glitch Vault"}
-          </p>
-          <h1 className="journey-title">MISSIONS · {activeWeek.title}</h1>
+          <Link className="quest-breadcrumb" href="/">My Quest</Link>
+          <h1 className="journey-title">{week.title.replace(/^Week \d+:\s*/, "")}</h1>
         </div>
-        <div className="week-tabs">
-          {playableWeeks.map((wk) => (
-            <button
-              key={wk.week_number}
-              type="button"
-              className={wk.week_number === activeWeek.week_number ? "week-tab is-active" : "week-tab"}
-              onClick={() => setSelectedWeekNum(wk.week_number)}
-            >
-              Week {wk.week_number} ({wk.missions.length} Doors)
-            </button>
-          ))}
-        </div>
+        {weeks.length > 1 ? (
+          <nav className="week-tabs" aria-label="Choose a quest">
+            {weeks.map((item) => (
+              <Link
+                key={item.week_number}
+                href={`/quest?week=${item.week_number}`}
+                className={item === week ? "week-tab is-active" : "week-tab"}
+                aria-current={item === week ? "page" : undefined}
+              >
+                Week {item.week_number}
+              </Link>
+            ))}
+          </nav>
+        ) : null}
       </header>
 
-      <section className="carousel-stage" aria-label="4-Door Mission Selector">
-        <button
-          type="button"
-          className="carousel-arrow"
-          aria-label="Previous door"
-          onClick={() => setActiveIndex(prevIdx)}
-        >
-          &lt;
-        </button>
-
-        <div className="carousel-cards">
-          {slots.map(({ mission, idx, pos }) => {
-            const isActive = pos === "is-active";
-            const badgeText =
-              mission.status === "completed"
-                ? "CLEARED"
-                : mission.locked
-                  ? "LOCKED"
-                  : "START";
-            const crestClass =
-              mission.status === "completed"
-                ? "start-crest is-completed"
-                : mission.locked
-                  ? "start-crest is-locked"
-                  : "start-crest";
-
-            return (
-              <article
-                key={`${mission.mission_id}-${pos}`}
-                className={`door-card ${pos}${mission.locked ? " is-locked" : ""}`}
-                onClick={!isActive ? () => setActiveIndex(idx) : undefined}
-              >
-                {isActive ? <span className={crestClass}>{badgeText}</span> : null}
-
-                <div className="spread">
-                  <span className="eyebrow">0{mission.mission_number} · {mission.difficulty}</span>
-                  <span
-                    className={`status ${
-                      mission.status === "completed"
-                        ? "completed"
-                        : mission.locked
-                          ? "locked"
-                          : "progress"
-                    }`}
-                  >
-                    {mission.status === "completed" ? "Cleared" : mission.locked ? "Locked" : "Open"}
-                  </span>
-                </div>
-
-                <h2 style={{ margin: 0, fontSize: isActive ? "1.22rem" : "1rem" }}>{mission.title}</h2>
-                <DoorArt type={mission.mission_type} active={isActive} />
-
-                <div className="door-meta-box">
-                  <span>{mission.room_name}</span>
-                  <strong>{mission.mission_type.replace("_", " ").toUpperCase()}</strong>
-                </div>
-
-                {isActive ? (
-                  mission.locked ? (
-                    <p className="muted" style={{ fontSize: "0.85rem" }}>
-                      Unlock requirement: <strong>{mission.unlock_condition}</strong>
-                    </p>
-                  ) : (
-                    <Link
-                      className="primary wide"
-                      href={missionDestination(activeWeek.week_number, mission)}
-                    >
-                      {mission.status === "completed"
-                        ? `Replay Door ${mission.mission_number} ->`
-                        : `Enter Door ${mission.mission_number} ->`}
-                    </Link>
-                  )
-                ) : null}
-              </article>
-            );
-          })}
+      <section className="quest-scene" data-mission={next?.mission_type ?? "dreamer_boss"} aria-labelledby="quest-scene-title">
+        <div className="quest-scene-copy">
+          {next && story ? (
+            <>
+              <p className="quest-kicker">Door {next.mission_number} of {week.missions.length}</p>
+              <h2 id="quest-scene-title">{story.title}</h2>
+              {week.week_number !== 1 && !completed.length ? <p className="quest-scene-recap">{questOpening(week)}</p> : null}
+              <p>{story.scene}</p>
+              <p className="quest-scene-recap">{story.application}</p>
+              {story.task ? <p className="quest-scene-task">{story.task}</p> : null}
+              <Link className="primary" href={missionDestination(week, next)}>
+                {completed.length === 0 && next.mission_number === 1 ? "Enter the first door" : `Enter Door ${next.mission_number}`}
+                <span aria-hidden="true"> →</span>
+              </Link>
+            </>
+          ) : (
+            <>
+              <h2 id="quest-scene-title">{allCleared ? "The vault is open" : "The next door is still sealed"}</h2>
+              <p>{allCleared && finale ? missionStory(week, finale).cleared || "You cleared every door in this quest." : "Open a completed door below to revisit what you learned."}</p>
+              {allCleared && nextQuest ? (
+                <Link className="primary" href={`/quest?week=${nextQuest.week_number}`}>Begin the next quest →</Link>
+              ) : (
+                <Link className="primary" href="/">Return to My Quest</Link>
+              )}
+            </>
+          )}
         </div>
-
-        <button
-          type="button"
-          className="carousel-arrow"
-          aria-label="Next door"
-          onClick={() => setActiveIndex(nextIdx)}
-        >
-          &gt;
-        </button>
+        <div className="quest-scene-art" aria-hidden="true" />
       </section>
 
-      <div className="door-dots">
-        {missions.map((m, idx) => (
-          <button
-            key={m.mission_id}
-            type="button"
-            className={idx === safeIdx ? "door-dot is-active" : "door-dot"}
-            onClick={() => setActiveIndex(idx)}
-          >
-            0{m.mission_number} {m.room_name}
-          </button>
-        ))}
+      <div className="quest-story-progress">
+        <span>{completed.length} of {week.missions.length} doors cleared</span>
+        <progress aria-label="Doors cleared" value={completed.length} max={week.missions.length} />
       </div>
 
-      <footer className="hud-footer">
-        <div>
-          <p className="eyebrow">Mission Story Beat &amp; Flaw Focus</p>
-          <strong style={{ display: "block", marginTop: 4 }}>{centerMission.story_beat}</strong>
-          <p className="muted" style={{ marginTop: 6 }}>
-            Focus: {centerMission.flaw_focus}
-          </p>
-        </div>
-        <div className="stack-gap" style={{ gap: 8 }}>
-          <div className="spread">
-            <span>Door Completion ({completedInWeek}/{missions.length})</span>
-            <strong>{weekPct}%</strong>
-          </div>
-          <div className="chase-track">
-            <div className="chase-fill" style={{ width: `${roadmap?.monster_distance ?? 65}%` }} />
-          </div>
-          <small className="muted">
-            {roadmap?.escaped_vault
-              ? "Vault Escaped! Monster Distance: 100m"
-              : `Glitch Hound Distance: ${roadmap?.monster_distance ?? 65}m / 100m`}
-          </small>
-        </div>
-      </footer>
+      {completed.length > 0 ? (
+        <details className="panel quest-journal">
+          <summary>Review completed doors</summary>
+          <ul>
+            {completed.map((mission) => (
+              <li key={mission.mission_id}>
+                <Link href={`/quest?week=${week.week_number}&after=${mission.mission_number}`}>
+                  Door {mission.mission_number} · {missionStory(week, mission).title}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+
     </div>
   );
 }
 
 export default function QuestPage() {
   return (
-    <Suspense fallback={<div className="panel">Loading missions...</div>}>
-      <QuestCarouselInner />
+    <Suspense fallback={<p className="panel">Loading your story…</p>}>
+      <QuestStory />
     </Suspense>
   );
 }

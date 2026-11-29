@@ -2,7 +2,7 @@ export const API_BASE =
   process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/+$/, "") ||
   "http://localhost:8000";
 
-export type LearnerId = "student_a" | "student_b";
+export type LearnerId = "student_a";
 
 export interface HealthResponse {
   status: "ok";
@@ -104,7 +104,15 @@ export interface TraceStepResult {
   feedback: string;
 }
 
+export interface MissionPractice {
+  wrong_attempts: number;
+  outcome: "solved" | "walkthrough" | null;
+  hints: string[];
+  solution: string[];
+}
+
 export interface TraceMissionResponse {
+  practice: MissionPractice;
   learner_id: string;
   mission_id: string;
   passed: boolean;
@@ -146,6 +154,7 @@ export interface PatchTestCaseResult {
 }
 
 export interface PatchMissionResponse {
+  practice: MissionPractice;
   learner_id: string;
   mission_id: string;
   passed: boolean;
@@ -196,6 +205,7 @@ export interface DreamerFlawChoice {
 }
 
 export interface TeachMissionResponse {
+  practice: MissionPractice;
   learner_id: string;
   mission_id: string;
   passed: boolean;
@@ -356,14 +366,6 @@ export interface HintResponse {
   step_log: StepLogEntry;
 }
 
-export interface PeerChatResponse {
-  session: SessionState;
-  peer_response: PeerResponse;
-  ai_source: "bedrock" | "openrouter" | "demo_fallback";
-  model_id: string;
-  step_log: StepLogEntry;
-}
-
 export interface DreamStage {
   stage_number: number;
   name: string;
@@ -427,6 +429,8 @@ export interface RoadmapMission {
   mission_brief?: string | null;
   practical_example?: string | null;
   flaw_focus: string;
+  practice?: MissionPractice | null;
+  review_mistakes?: string[];
   trace_puzzle?: TracePuzzle | null;
   patch_puzzle?: PatchPuzzle | null;
   teach_puzzle?: TeachPuzzle | null;
@@ -657,6 +661,7 @@ export function deleteNote(learnerId: string, noteId: string) {
 }
 
 export function submitTraceMission(payload: {
+  attempt_id?: string;
   learner_id: string;
   mission_id?: string;
   chapter_id?: string;
@@ -671,6 +676,7 @@ export function submitTraceMission(payload: {
 }
 
 export function submitPatchMission(payload: {
+  attempt_id?: string;
   learner_id: string;
   mission_id?: string;
   chapter_id?: string;
@@ -684,6 +690,7 @@ export function submitPatchMission(payload: {
 }
 
 export function submitTeachMission(payload: {
+  attempt_id?: string;
   learner_id: string;
   mission_id?: string;
   chapter_id?: string;
@@ -754,17 +761,6 @@ export function submitPushback(payload: {
 
 export function requestHint(payload: { session_id: string }) {
   return requestJson<HintResponse>("/session/hint", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
-export function sendPeerChat(payload: {
-  session_id: string;
-  student_message: string;
-  demo_mode?: boolean;
-}) {
-  return requestJson<PeerChatResponse>("/session/chat", {
     method: "POST",
     body: JSON.stringify(payload),
   });
