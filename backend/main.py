@@ -2016,7 +2016,9 @@ def get_learner_roadmap(learner_id: str) -> LearnerRoadmapResponse:
             practical_example=ch1.get("practical_example"),
             flaw_focus="Pointer trace across closed intervals",
             practice=_practice_state(learner_profile, None, QUEST_MISSIONS[0]),
-            trace_puzzle=build_trace_puzzle("mission_1_trace", "binary_search", arr=[1, 3, 5], target=5),
+            trace_puzzle=build_trace_puzzle(
+                "mission_1_trace", "binary_search", arr=[1, 3, 5, 7, 9, 11, 13], target=9
+            ),
         ),
         RoadmapMissionSchema(
             mission_id="mission_2_patch",

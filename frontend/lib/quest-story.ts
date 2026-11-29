@@ -3,10 +3,10 @@ import type { RoadmapMission, RoadmapWeek } from "@/lib/api";
 const vaultStory = {
   trace: {
     title: "The Signal in the Dark",
-    scene: "The vault goes dark. A distress signal blinks somewhere on a row of numbered lights, and the Glitch Hound is already in the corridor. Alex holds up a cracked scanner. “Pick a light. I’ll check whichever one you point to.”",
-    task: "Trace the scanner’s search one step at a time to find the signal.",
-    cleared: "The scanner catches the signal. A door slides open, and the light leads you to a broken bridge.",
-    assisted: "Alex follows the sample trace and marks the signal on your map. The light points across a bridge with missing panels.",
+    scene: "The vault goes dark, taking the emergency route with it. A row of numbered beacons still has power. If you and Alex can wake the right one, it will light the crossing.",
+    task: "Find the beacon that powers the emergency route.",
+    cleared: "The beacon sends a pulse through the floor. The door slides open, and guide lights reveal a gap in the bridge.",
+    assisted: "Alex helps you tune the matching beacon. Its lights outline the bridge and reveal the missing panels.",
   },
   patch: {
     title: "A Bridge Made of Code",
@@ -43,7 +43,7 @@ type LearningScene = { application: string; recall: Recall };
 
 const searchLessons: Record<MissionType, LearningScene> = {
   trace: {
-    application: "Alex taps the scanner. “A warehouse sorts its inventory by item number. We can find one part in a huge list by checking the middle and crossing off half the list each time.”",
+    application: "The vault keeps its beacons in order, like a warehouse that sorts parts by item number. That order gives you a way to find the right one faster.",
     recall: {
       question: "You’re looking for 8 in [2, 4, 6, 8, 10]. You check 6 first. Which positions can you rule out?",
       answer: "Rule out 6 and everything to its left. In a sorted list, those numbers are all smaller than 8. Search positions 3 and 4 next.",

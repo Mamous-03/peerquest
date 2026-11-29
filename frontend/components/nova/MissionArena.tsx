@@ -17,6 +17,7 @@ import {
 } from "@/lib/api";
 import { usePeerQuest } from "@/lib/peerquest";
 import { canEnterMission, missionDestination, missionStory } from "@/lib/quest-story";
+import { SignalCrossing, SignalSearch } from "./SignalSearch";
 
 const MAX_TRIES = 5;
 const actions = {
@@ -75,6 +76,7 @@ export function MissionArena() {
 function PracticeDoor({ week, mission }: { week: RoadmapWeek; mission: RoadmapMission }) {
   const { learnerId, refreshAll } = usePeerQuest();
   const { trace_puzzle: trace, patch_puzzle: patch, teach_puzzle: teach } = mission;
+  const signalPuzzle = week.week_number === 1 && trace?.algorithm === "binary_search" ? trace : null;
   const [result, setResult] = useState<Answer | null>(null);
   const [shownHints, setShownHints] = useState(0);
   const [error, setError] = useState("");
@@ -99,11 +101,10 @@ function PracticeDoor({ week, mission }: { week: RoadmapWeek; mission: RoadmapMi
   const story = missionStory(week, mission);
   const questHref = `/quest?week=${week.week_number}`;
 
-  async function checkAnswer(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function submitAnswer(signalSteps?: TraceStepSubmission[]) {
     if (submitting.current || practice?.outcome) return;
 
-    const answer = JSON.stringify([rows, blockIds, condition, option, explanation]);
+    const answer = JSON.stringify(signalSteps ?? [rows, blockIds, condition, option, explanation]);
     if (previousAttempt.current?.answer !== answer) {
       previousAttempt.current = { answer, id: crypto.randomUUID() };
     }
@@ -123,7 +124,7 @@ function PracticeDoor({ week, mission }: { week: RoadmapWeek; mission: RoadmapMi
           ...request,
           array: trace.array,
           target: trace.target,
-          steps: rows.map((row) => ({
+          steps: signalSteps ?? rows.map((row) => ({
             left: Number(row.left),
             right: Number(row.right),
             mid: Math.floor((Number(row.left) + Number(row.right)) / 2),
@@ -140,12 +141,18 @@ function PracticeDoor({ week, mission }: { week: RoadmapWeek; mission: RoadmapMi
       previousAttempt.current = null;
       setResult(response);
       await refreshAll();
+      return response;
     } catch (err) {
       setError(err instanceof Error ? err.message : "The answer couldn’t be checked. Try again.");
     } finally {
       submitting.current = false;
       setChecking(false);
     }
+  }
+
+  function checkAnswer(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void submitAnswer();
   }
 
   function changeRow(index: number, change: Partial<TraceRow>) {
@@ -166,6 +173,18 @@ function PracticeDoor({ week, mission }: { week: RoadmapWeek; mission: RoadmapMi
     || (patch && !condition)
     || (teach && (!option || explanation.trim().length < 5));
 
+  const feedback = (
+    <div className="stack-gap" aria-live="polite">
+      {practice?.wrong_attempts ? (
+        <p>{triesLeft} {triesLeft === 1 ? "try" : "tries"} left before the walkthrough. You can keep going either way.</p>
+      ) : null}
+      {practice?.hints.length ? (
+        <PracticeHints practice={practice} shown={shownHints} showNext={() => setShownHints((count) => count + 1)} />
+      ) : null}
+      {error ? <p role="alert" className="tag-chip is-red">{error}</p> : null}
+    </div>
+  );
+
   return (
     <div className="stack-gap">
       <header className="spread">
@@ -175,7 +194,7 @@ function PracticeDoor({ week, mission }: { week: RoadmapWeek; mission: RoadmapMi
           {!practice?.outcome ? (
             <div className="mission-story">
               <p className="muted">{story.scene}</p>
-              <p className="muted">{story.application}</p>
+              {!signalPuzzle ? <p className="muted">{story.application}</p> : null}
             </div>
           ) : null}
         </div>
@@ -184,16 +203,40 @@ function PracticeDoor({ week, mission }: { week: RoadmapWeek; mission: RoadmapMi
 
       {practice?.outcome ? (
         <section className="panel stack-gap practice-review" aria-live="polite">
-          <h2 tabIndex={-1} ref={reviewHeading}>{practice.outcome === "solved" ? "You solved it!" : "Let’s walk through it together"}</h2>
-          <p>{practice.outcome === "solved"
-            ? "Here’s one way to solve this puzzle."
-            : "Five tries are enough for this door. Read the sample solution, then keep going with Alex."}</p>
-          <h3>Sample solution</h3>
-          <div className="stack-gap">
-            {practice.solution.map((line) => <p key={line}>{line}</p>)}
-          </div>
+          <h2 tabIndex={-1} ref={reviewHeading}>
+            {signalPuzzle && practice.outcome === "solved" ? "The route lights up" : practice.outcome === "solved" ? "You solved it!" : "Let’s walk through it together"}
+          </h2>
+          {signalPuzzle && practice.outcome === "solved" ? (
+            <SignalCrossing powered />
+          ) : (
+            <p>{practice.outcome === "solved"
+              ? "Here’s one way to solve this puzzle."
+              : "Five tries are enough for this door. Read the sample solution, then keep going with Alex."}</p>
+          )}
+          {signalPuzzle && practice.outcome === "solved" ? (
+            <details className="stack-gap">
+              <summary>See how binary search found the signal</summary>
+              <ol className="recommend-list">
+                {practice.solution.map((line) => <li key={line}>{line}</li>)}
+              </ol>
+            </details>
+          ) : (
+            <>
+              <h3>Sample solution</h3>
+              <div className="stack-gap">
+                {practice.solution.map((line) => <p key={line}>{line}</p>)}
+              </div>
+            </>
+          )}
           <Link className="primary" href={`${questHref}&after=${mission.mission_number}`}>Continue the story →</Link>
         </section>
+      ) : signalPuzzle ? (
+        <SignalSearch
+          puzzle={signalPuzzle}
+          checking={checking}
+          onAttempt={submitAnswer}
+          feedback={feedback}
+        />
       ) : (
         <form className="panel stack-gap mission-practice" onSubmit={checkAnswer}>
           <fieldset className="stack-gap" disabled={checking}>
@@ -288,13 +331,7 @@ function PracticeDoor({ week, mission }: { week: RoadmapWeek; mission: RoadmapMi
             ) : null}
           </fieldset>
 
-          <div className="stack-gap" aria-live="polite">
-            {practice?.wrong_attempts ? <p>{triesLeft} {triesLeft === 1 ? "try" : "tries"} left before the walkthrough. You can keep going either way.</p> : null}
-            {practice?.hints.length ? (
-              <PracticeHints practice={practice} shown={shownHints} showNext={() => setShownHints((count) => count + 1)} />
-            ) : null}
-            {error ? <p role="alert" className="tag-chip is-red">{error}</p> : null}
-          </div>
+          {feedback}
           <button type="submit" className="primary" disabled={checking || Boolean(missingAnswer)}>
             {checking ? "Checking…" : "Check my answer"}
           </button>

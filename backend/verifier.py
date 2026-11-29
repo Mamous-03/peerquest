@@ -569,7 +569,8 @@ def grade_trace_mission(
                     feedback=msg,
                 )
             )
-            mistakes.append(f"Mission 1 Trace Step {idx}: missed pointer check ({exp_act}).")
+            if not mistakes:
+                mistakes.append(f"Mission 1 Trace Step {idx}: missed pointer check ({exp_act}).")
             continue
 
         sub = submitted_steps[idx - 1]

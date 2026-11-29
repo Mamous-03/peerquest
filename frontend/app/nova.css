@@ -1347,3 +1347,89 @@ body.is-nova {
 .exam-recall details p {
   margin-top: 6px;
 }
+
+.signal-search {
+  max-width: 900px;
+  border-color: rgba(166, 221, 255, 0.28);
+  background: linear-gradient(145deg, #1a1c34, #111022);
+}
+
+.signal-search h2 { margin: 0; }
+
+.signal-beacons {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 70px), 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.signal-beacons li {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 10px 4px;
+  color: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #121022;
+}
+
+.signal-beacons strong { font-size: 1.4rem; }
+.signal-beacons small { font-size: 0.7rem; }
+.signal-beacons li[data-status="scanning"] {
+  color: #caf0ff;
+  border-color: #81ccf1;
+  background: #203d56;
+  box-shadow: 0 0 18px rgba(129, 204, 241, 0.2);
+}
+.signal-beacons li[data-status="ruled-out"],
+.signal-beacons li[data-status="checked"] {
+  color: var(--muted);
+  background: #100e1a;
+}
+.signal-beacons li[data-status="ruled-out"] strong { text-decoration: line-through; }
+
+.signal-crossing {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #141223;
+  color: var(--soft);
+}
+
+.signal-crossing.is-powered {
+  border-color: rgba(149, 235, 202, 0.4);
+  background: linear-gradient(135deg, #192338, #17382e);
+  color: #caf8e6;
+}
+
+.signal-crossing p { margin: 0; }
+
+.signal-crossing-lights {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  max-width: 240px;
+  margin: 4px 0 12px;
+  background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat;
+}
+
+.signal-crossing-lights span {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #494459;
+}
+
+.signal-crossing.is-powered .signal-crossing-lights {
+  background-image: linear-gradient(#54b99f, #54b99f);
+}
+
+.signal-crossing.is-powered .signal-crossing-lights span {
+  background: #a3ffde;
+  box-shadow: 0 0 12px #64ddb6;
+}
+
+.practice-review summary { cursor: pointer; }
