@@ -162,11 +162,20 @@ def _pypdf_pages(raw_bytes: bytes) -> list[str] | None:
 
 
 def _choose_pdf_pages(raw_bytes: bytes) -> tuple[list[str], bool]:
-    """Prefer the extraction with more text. An empty result means the PDF needs OCR."""
+    """Prefer structured exercise text, then the extraction with more text."""
     candidates = [pages for pages in (_pymupdf_pages(raw_bytes), _pypdf_pages(raw_bytes)) if pages is not None]
     if not candidates:
         raise ValueError("The PDF could not be opened. Upload a valid .pdf, .txt, or .md file.")
-    best = max(candidates, key=lambda pages: sum(len(part) for part in pages))
+
+    def extraction_score(pages: list[str]) -> tuple[int, int]:
+        exercise_count = sum(
+            1
+            for line in "\n".join(pages).splitlines()
+            if len(line.strip()) >= 12 and _EXERCISE_RE.match(line.strip())
+        )
+        return exercise_count, sum(len(part) for part in pages)
+
+    best = max(candidates, key=extraction_score)
     has_text = any(part.strip() for part in best)
     return best, not has_text
 

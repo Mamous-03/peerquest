@@ -358,7 +358,10 @@ def test_fastapi_e2e_paths() -> None:
             "Public chapters must not leak bug_line",
         )
         profile_ids = {p["learner_id"] for p in chapters_resp["demo_profiles"]}
-        _assert(profile_ids == {"student_a", "student_b"}, f"Unexpected profiles: {profile_ids}")
+        _assert(profile_ids == {"student_a"}, f"Unexpected profiles: {profile_ids}")
+
+        retired, _, _ = _http_request(base_url, "GET", "/learner/student_b/roadmap")
+        _assert(retired == 404, "The retired learner must no longer be accessible")
 
         # 2. HTTP 422 check on invalid request payload
         bad_status, _, _ = _http_request(
@@ -502,12 +505,12 @@ def test_fastapi_e2e_paths() -> None:
             "Path A must unlock Insertion Sort Gate",
         )
 
-        # 4. Path B End-to-End (student_b, fold_to_peer -> spawns chapter_2b_pushback_drill)
+        # 4. Path B End-to-End (Maya, fold_to_peer -> spawns chapter_2b_pushback_drill)
         _, _, start_b = _http_request(
             base_url,
             "POST",
             "/session/start",
-            payload={"learner_id": "student_b", "chapter_id": "chapter_1_binary_search"},
+            payload={"learner_id": "student_a", "chapter_id": "chapter_1_binary_search"},
         )
         sid_b = start_b["session"]["session_id"]
         _http_request(
@@ -643,7 +646,7 @@ def test_live_bedrock_integration() -> None:
     )
 
     dream_resp, dream_source, dream_model = client.generate_dream_blueprint(
-        learner_name="Jonas (Path B · Pushback Risk)",
+        learner_name="Maya",
         current_chapter_title="Chapter 1: Binary Search Vault",
         outcome_branch="path_b_sycophancy",
         unlocked_chapter_id="chapter_2b_pushback_drill",

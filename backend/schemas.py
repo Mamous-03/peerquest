@@ -596,26 +596,13 @@ class NoteDeleteResponse(BaseModel):
     storage_backend: Literal["s3", "memory"]
 
 
-class PeerChatRequest(BaseModel):
-    """Student question or reasoning sent to AI peer Alex during an active mission."""
+class MissionPracticeSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
 
-    model_config = ConfigDict(extra="forbid")
-
-    session_id: str = Field(min_length=1, max_length=64)
-    student_message: str = Field(min_length=2, max_length=600)
-    demo_mode: StrictBool = False
-
-
-class PeerChatResponse(BaseModel):
-    """AI peer Alex's alternative reasoning reply under strict non-concession guardrails."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    session: SessionStateSchema
-    peer_response: PeerResponseSchema
-    ai_source: Literal["bedrock", "openrouter", "demo_fallback"]
-    model_id: str
-    step_log: StepLogEntry
+    wrong_attempts: int = 0
+    outcome: Literal["solved", "walkthrough"] | None = None
+    hints: list[str] = Field(default_factory=list)
+    solution: list[str] = Field(default_factory=list)
 
 
 class RoadmapMissionSchema(BaseModel):
@@ -638,6 +625,8 @@ class RoadmapMissionSchema(BaseModel):
     mission_brief: Optional[str] = None
     practical_example: Optional[str] = None
     flaw_focus: str = Field(min_length=3, max_length=160)
+    practice: MissionPracticeSchema | None = None
+    review_mistakes: list[str] = Field(default_factory=list)
     trace_puzzle: Optional["TracePuzzleSchema"] = None
     patch_puzzle: Optional["PatchPuzzleSchema"] = None
     teach_puzzle: Optional["TeachPuzzleSchema"] = None
@@ -737,6 +726,7 @@ class TraceMissionRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    attempt_id: str | None = Field(default=None, min_length=1, max_length=64)
     learner_id: str = Field(default="student_a", min_length=1, max_length=64)
     mission_id: str = Field(default="mission_1_trace", min_length=1, max_length=64)
     chapter_id: str = Field(default="chapter_1_binary_search", min_length=1, max_length=64)
@@ -766,6 +756,7 @@ class TraceMissionResponse(BaseModel):
 
     learner_id: str
     mission_id: str
+    practice: MissionPracticeSchema
     passed: bool
     correct_count: int = Field(ge=0)
     total_steps: int = Field(ge=1)
@@ -814,6 +805,7 @@ class PatchMissionRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    attempt_id: str | None = Field(default=None, min_length=1, max_length=64)
     learner_id: str = Field(default="student_a", min_length=1, max_length=64)
     mission_id: str = Field(default="mission_2_patch", min_length=1, max_length=64)
     chapter_id: str = Field(default="chapter_1_binary_search", min_length=1, max_length=64)
@@ -839,6 +831,7 @@ class PatchMissionResponse(BaseModel):
 
     learner_id: str
     mission_id: str
+    practice: MissionPracticeSchema
     passed: bool
     order_correct: bool
     condition_correct: bool
@@ -880,6 +873,7 @@ class TeachMissionRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    attempt_id: str | None = Field(default=None, min_length=1, max_length=64)
     learner_id: str = Field(default="student_a", min_length=1, max_length=64)
     mission_id: str = Field(default="mission_3_teach_alex", min_length=1, max_length=64)
     chapter_id: str = Field(default="chapter_1_binary_search", min_length=1, max_length=64)
@@ -895,6 +889,7 @@ class TeachMissionResponse(BaseModel):
 
     learner_id: str
     mission_id: str
+    practice: MissionPracticeSchema
     passed: bool
     option_correct: bool
     explanation_clear: bool

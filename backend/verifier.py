@@ -569,7 +569,8 @@ def grade_trace_mission(
                     feedback=msg,
                 )
             )
-            mistakes.append(f"Mission 1 Trace Step {idx}: missed pointer check ({exp_act}).")
+            if not mistakes:
+                mistakes.append(f"Mission 1 Trace Step {idx}: missed pointer check ({exp_act}).")
             continue
 
         sub = submitted_steps[idx - 1]
@@ -588,7 +589,8 @@ def grade_trace_mission(
                 f"expected L={exp_l}, R={exp_r}, mid={exp_m}, {exp_act}."
             )
             mistakes.append(
-                f"Mission 1 Trace Step {idx}: wrong pointer or branch (expected mid={exp_m}, {exp_act})."
+                f"Mission 1 trace, step {idx}: you used bounds {sub.left}–{sub.right} and chose {sub.next_action.replace('_', ' ')}. "
+                f"The range was {exp_l}–{exp_r}; at midpoint {exp_m}, the next action was {exp_act.replace('_', ' ')}."
             )
         step_results.append(
             TraceStepResultSchema(
@@ -876,7 +878,8 @@ def grade_patch_mission(
 
     if not condition_correct:
         mistakes.append(
-            f"Mission 2 Patch: selected loop guard '{selected_condition_id}' failed edge-case tests."
+            f"Mission 2 patch: {next(option.code for option in spec['conditions'] if option.condition_id == selected_condition_id)} "
+            f"missed this case: {next((result.label for result in test_results if result.actual_text != result.expected_text), 'the boundary rule')}."
         )
 
     passed = order_correct and condition_correct and all_tests_passed
@@ -1070,13 +1073,140 @@ def grade_teach_mission(
         mistakes.append(f"Mission 3 Teach Alex: unknown concept rule '{selected_option_id}'.")
     elif not option_correct:
         mistakes.append(
-            f"Mission 3 Teach Alex: misconception chosen ({selected_option_id}) on {spec['concept_title']}."
+            f"Mission 3 misconception: {next(option.label for option in spec['options'] if option.option_id == selected_option_id)}. "
+            "Trace the smallest case to see where this rule fails."
         )
 
     if not explanation_clear:
         mistakes.append(
-            f"Mission 3 Teach Alex: incomplete explanation of {spec['concept_title']}."
+            f"Mission 3 explanation: revisit {spec['concept_title']}. Explain what the rule does on a small input."
         )
 
     passed = option_correct and explanation_clear
     return passed, option_correct, explanation_clear, matched_concepts, mistakes
+
+
+def trace_practice_guide(
+    puzzle: TracePuzzleSchema, steps: list[TraceStepResultSchema]
+) -> tuple[list[str], list[str]]:
+    tree = puzzle.algorithm == "bst_locate"
+    hints = [
+        "Start with the two ends of the row. Read the number at the middle position.",
+        "Go right if the middle number is smaller than the target." + (
+            " In this tree, go left even when it is equal." if tree
+            else " Go left if it is bigger, and stop if it matches."
+        ),
+        (
+            "After going left, keep the middle position as the new right end. After going right, start one position past the middle."
+            if tree else
+            "Remove the middle position when you narrow the search. Set the left end to mid + 1 or the right end to mid - 1."
+        ),
+        (
+            "When both ends meet, compare that last leaf with the target. Accept it if it is at least the target."
+            if tree else
+            "When both ends meet, one position is still in play. Check that number before deciding whether the target is missing."
+        ),
+    ]
+    solution = []
+    for step in steps:
+        mid = step.expected_mid
+        value = puzzle.array[mid]
+        target = puzzle.target
+        action = step.expected_action
+        if action == "go_left":
+            reason = f"{value} is {'at least' if tree else 'greater than'} {target}. Go left and set right to {mid if tree else mid - 1}."
+        elif action == "go_right":
+            reason = f"{value} is smaller than {target}. Go right and set left to {mid + 1}."
+        elif action == "found":
+            reason = (f"{value} is the first leaf at least as large as {target}." if tree
+                      else f"{value} matches the target. Return position {mid}.")
+        else:
+            reason = f"The last candidate, {value}, does not meet the search rule. Return -1."
+        solution.append(
+            f"Step {step.step_number}. Search positions {step.expected_left}–{step.expected_right}. "
+            f"The middle is position {mid}, which holds {value}. {reason}"
+        )
+    if steps and steps[-1].expected_action in {"go_left", "go_right"}:
+        solution.append("The new range is empty. The search returns -1.")
+    return hints, solution
+
+
+def patch_practice_guide(algorithm: str) -> tuple[list[str], list[str]]:
+    spec = _patch_spec(algorithm)
+    first, second, _, last = (
+        next(block.code for block in spec["blocks"] if block.block_id == block_id)
+        for block_id in spec["canonical_order"]
+    )
+    condition = next(option.code for option in spec["conditions"]
+                     if option.condition_id == spec["correct_condition"])
+    cases = {
+        "binary_search": (
+            "Try a row with one number. Which rule still lets you check it?",
+            "Include the case where both ends point to the same position.",
+            "With [5] and target 5, both bounds start at 0. The loop runs once and returns position 0. If a value differs, moving past the midpoint shrinks the remaining range.",
+        ),
+        "bst_locate": (
+            "What happens when the target equals the splitter? The matching leaf belongs on the left.",
+            "The left branch needs to include equality.",
+            "With target 10 and splitter 10, go left so the matching leaf stays in the search. A smaller target also goes left. A larger target goes right. At the final leaf, return its value if it is at least the target.",
+        ),
+        "insertion_sort": (
+            "Imagine inserting 1 into [3, 1]. Can the code move the 3 at position 0?",
+            "Allow j to reach 0 and stop comparing once it falls below 0.",
+            "In [3, 1], save 1 first. Move 3 from position 0 to position 1, then put 1 in the open spot. Comparing at index 0 lets smaller values reach the front.",
+        ),
+        "binary_search_first_occurrence": (
+            "Imagine [2, 2, 2]. The middle copy could have another copy to its left.",
+            "Save the match as a backup and keep searching the positions to its left.",
+            "In [2, 2, 2], the middle match is at position 1. Save it and check position 0. Replace the saved position when that copy matches, then return the saved position after searching.",
+        ),
+    }
+    example, guard_hint, why = cases[spec["algorithm"]]
+    blocks = {block.block_id: block.code for block in spec["blocks"]}
+    ordered = [blocks[block_id] for block_id in spec["canonical_order"]]
+    return [
+        f"Start with the setup block: {first.splitlines()[0]}",
+        f"Put the loop and its work after setup. The last block is: {last.splitlines()[0]}",
+        example,
+        f"After setup, the next block starts with {second.splitlines()[0]} {guard_hint}",
+    ], [
+        *[f"Block {index}. {code}" for index, code in enumerate(ordered, start=1)],
+        f"Choose this condition or action: {condition}",
+        why,
+    ]
+
+
+def teach_practice_guide(algorithm: str) -> tuple[list[str], list[str]]:
+    spec = _teach_spec(algorithm)
+    rule = next(option.label for option in spec["options"]
+                if option.option_id == spec["correct_option"])
+    examples = {
+        "binary_search": (
+            "Picture a row with just the number 5.",
+            "Both ends point to position 0. Which rule still lets Alex check that spot?",
+            "After a mismatch, moving an end past the middle leaves an empty range.",
+            "When left and right are both 0, one number remains. With left <= right, we check it. If it matches, we return. If it does not match, mid + 1 or mid - 1 makes the ends cross, so the loop stops.",
+        ),
+        "bst_locate": (
+            "Think about an exact match with the splitter.",
+            "The splitter is a signpost. The matching data lives in a leaf.",
+            "The left subtree contains the equal key, so equality belongs in the left branch.",
+            "If the target equals splitter 10, follow the left subtree. The splitter guides the search, and the leaf holds the matching data. Using > would send an equal target right and miss that leaf.",
+        ),
+        "insertion_sort": (
+            "Try to insert 1 into [3, 1].",
+            "The 3 at position 0 has to move right to make room.",
+            "Check position 0 while j is still valid. Stop when j becomes -1.",
+            "Save 1 before moving anything. With j >= 0, we compare it with the 3 at index 0 and shift 3 right. Then j becomes -1, so the loop stops and we place 1 at the front.",
+        ),
+        "binary_search_first_occurrence": (
+            "Picture three copies of the same number in a row.",
+            "The first match you see can be the middle copy.",
+            "Save that match, then search to its left for an earlier copy.",
+            "In [2, 2, 2], the first midpoint is position 1. Save it in ans, then set right = mid - 1. Searching the left side finds the earlier 2 at position 0, which replaces the saved answer.",
+        ),
+    }
+    example, prompt, clue, explanation = examples[spec["algorithm"]]
+    return [example, prompt, clue, "Explain what the rule checks, then say what would go wrong without it."], [
+        rule, explanation,
+    ]

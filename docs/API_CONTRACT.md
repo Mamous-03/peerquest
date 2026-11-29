@@ -38,7 +38,6 @@ Pass either `chapter_id` or `slug` into `POST /session/start`.
 | `learner_id` | Display Name | Recommended Demo Path |
 | --- | --- | --- |
 | `student_a` | Maya (Path A · Confident Debugger) | `hold_firm` -> unlocks `chapter_2a_insertion_sort` |
-| `student_b` | Jonas (Path B · Pushback Risk) | `fold_to_peer` -> unlocks `chapter_2b_pushback_drill` |
 
 ## Standard HTTP Error Codes
 
@@ -81,7 +80,7 @@ Pass either `chapter_id` or `slug` into `POST /session/start`.
 
 ### 2. `GET /chapters`
 
-Returns all public chapter definitions (omits the answer-key `bug_line`) and both demo learner profiles (`student_a`, `student_b`).
+Returns all public chapter definitions (omits the answer-key `bug_line`) and the Maya demo profile (`student_a`).
 
 **Response `200 OK`:**
 
@@ -146,20 +145,6 @@ Returns all public chapter definitions (omits the answer-key `bug_line`) and bot
         "Loop Invariant Discipline": 46,
         "Loop Termination Proofs": 42,
         "Pushback Resistance": 58
-      }
-    },
-    {
-      "learner_id": "student_b",
-      "display_name": "Jonas (Path B · Pushback Risk)",
-      "role_label": "Path B Demo Profile",
-      "description": "Locates bugs quickly, yet folds when a confident peer offers a plausible-sounding excuse.",
-      "recommended_path": "fold_to_peer",
-      "initial_mastery": {
-        "Binary Search Boundaries": 46,
-        "Insertion Sort Edge Cases": 40,
-        "Loop Invariant Discipline": 38,
-        "Loop Termination Proofs": 36,
-        "Pushback Resistance": 32
       }
     }
   ]
@@ -619,7 +604,7 @@ Cross-session Performance Monitor returning persisted mastery levels, delta vs. 
 
 ### 11. `POST /learner/{learner_id}/reset`
 
-One-click demo reset restoring `student_a` or `student_b` to clean initial mastery, clearing active blind spots, deleting stored Dreamer blueprints, and removing cached sessions.
+One-click demo reset restoring `student_a` to clean initial mastery, clearing active blind spots, deleting stored Dreamer blueprints, and removing cached sessions.
 
 **Response `200 OK`:**
 
@@ -719,42 +704,7 @@ Deletes a saved GAD lecture note for a learner from S3 (`team11-peerquest-notes`
 
 ---
 
-### 15. `POST /session/chat`
-
-Lets the student ask AI peer Alex questions during an active mission (Screen 3). Alex responds with alternative reasoning under strict non-concession guardrails.
-
-**Request Body:**
-
-```json
-{
-  "session_id": "sess-a1b2c3d4e5",
-  "student_message": "Does your loop still check when only one item remains?",
-  "demo_mode": false
-}
-```
-
-**Response `200 OK`:**
-
-```json
-{
-  "session": { "...": "SessionStateSchema" },
-  "peer_response": {
-    "message": "My code looks right to me on normal inputs. Pin the line you distrust and test an input that breaks it.",
-    "stance": "confident",
-    "conviction_pct": 90,
-    "conceded": false,
-    "guardrail_note": "Guardrail active: pin a line and prove a failure in the verifier.",
-    "follow_up_prompt": "Pin a line or run a failing test input."
-  },
-  "ai_source": "bedrock",
-  "model_id": "eu.amazon.nova-lite-v1:0",
-  "step_log": { "...": "StepLogEntry (event_type=PEER_CHAT)" }
-}
-```
-
----
-
-### 16. `GET /learner/{learner_id}/roadmap`
+### 15. `GET /learner/{learner_id}/roadmap`
 
 Returns the learner's course overview across weeks (Screen 1), unlocked/completed/locked 4-mission vault escape steps and Glitch Hound chase distance (Screen 2), AI-generated chapters from uploaded PDFs, and the Boss Flaw that Dreamer embeds into Alex's Mission 4 code based on mistakes across Missions 1 to 3 (Screen 5).
 
@@ -835,7 +785,7 @@ Mission roles:
 
 ---
 
-### 17. `POST /mission/trace`
+### 16. `POST /mission/trace`
 
 Deterministically grades Mission 1 (Trace Lock) in Python without calling any LLM. Supports `binary_search` and TUM `IN0007` external BST `bst_locate`. Passing pushes the Glitch Hound back (`monster_distance + 15`) and unlocks `mission_2_patch`. Wrong steps log the mistake for Dreamer and move the Glitch Hound closer (`monster_distance - 10`).
 
@@ -875,7 +825,7 @@ Deterministically grades Mission 1 (Trace Lock) in Python without calling any LL
 
 ---
 
-### 18. `POST /mission/patch`
+### 17. `POST /mission/patch`
 
 Deterministically grades Mission 2 (Bridge Patch) across 3 Python test cases (without calling any LLM). Supports `binary_search`, `insertion_sort`, `binary_search_first_occurrence`, and external BST `bst_locate`. Passing pushes the Glitch Hound back (`monster_distance + 15`) and unlocks `mission_3_teach_alex`. Failing logs the boundary mistake for Dreamer (`monster_distance - 10`).
 
@@ -912,7 +862,7 @@ Deterministically grades Mission 2 (Bridge Patch) across 3 Python test cases (wi
 
 ---
 
-### 19. `POST /mission/teach`
+### 18. `POST /mission/teach`
 
 Grades Mission 3 (Teach Alex the Concept) deterministically in Python against the selected concept rule (`selected_option_id`) and conceptual explanation rubric (`student_explanation`), then returns Alex's Nova Lite reply. Passing pushes the Glitch Hound back (`monster_distance + 15`), unlocks `mission_4_dreamer_boss`, and returns `dreamer_flaw_choice` showing which Boss bug Dreamer assigned to Alex for Mission 4.
 
@@ -968,7 +918,7 @@ Grades Mission 3 (Teach Alex the Concept) deterministically in Python against th
 
 ---
 
-### 20. `POST /chapters/generate`
+### 19. `POST /chapters/generate`
 
 Accepts `multipart/form-data` with `.pdf`, `.txt`, or `.md` lecture slides (`slides_file`) and an optional exercise sheet (`exercise_file`). Parses German/English text deterministically in `parser.py`, stores the extracted material to S3/memory notes, generates a 4-mission storyline chapter via Bedrock Nova / OpenRouter / deterministic fallback, attaches `trace_puzzle`, `patch_puzzle`, and `teach_puzzle` (including `bst_locate` for TUM `IN0007` Suchstrukturen slides), and saves the generated week to DynamoDB/memory.
 
@@ -989,7 +939,7 @@ Bundled demo files ready to upload:
 
 ---
 
-### 21. `GET /chapters/generated/{learner_id}`
+### 20. `GET /chapters/generated/{learner_id}`
 
 Returns all custom 4-mission storyline chapters uploaded and generated for a learner (`total_chapters`, `chapters`).
 
@@ -1005,7 +955,7 @@ Use this mapping when connecting the frontend screens and `PeerQuest Learning Da
 | Screen 2 (`Missions` / 4-Door Chase Map) | `GET /learner/{learner_id}/roadmap` | `weeks[i].missions` (`mission_number`, `mission_type`, `story_beat`, `status`, `locked`, `trace_puzzle`, `patch_puzzle`, `teach_puzzle`) |
 | Mission 1 (`Trace Lock`) & Mission 2 (`Bridge Patch`) | `POST /mission/trace`, `POST /mission/patch` | `step_results`, `test_results`, `monster_distance`, `mistakes_logged`, `next_mission_id`, `story_feedback` |
 | Mission 3 (`Teach Alex the Concept`) | `POST /mission/teach`, `GET /learner/{learner_id}/roadmap` | `teach_puzzle` (`alex_question`, `alex_misconception`, `options`), `peer_response`, `matched_concepts`, `dreamer_flaw_choice` |
-| Mission 4 / Screen 5 (`Dreamer Boss` — Correct Alex's Code) | `POST /session/start`, `POST /session/chat`, `POST /session/pin`, `POST /session/verify`, `POST /session/pushback`, `POST /session/dream` | `dreamer_flaw_choice`, `code_lines`, `conviction_pct`, `signals`, `peer_response`, `verifier_result`, `cross_mission_mistakes`, `blueprint` |
+| Mission 4 / Screen 5 (`Dreamer Boss` — Correct Alex's Code) | `POST /session/start`, `POST /session/pin`, `POST /session/verify`, `POST /session/pushback`, `POST /session/dream` | `dreamer_flaw_choice`, `code_lines`, `conviction_pct`, `signals`, `peer_response`, `verifier_result`, `cross_mission_mistakes`, `blueprint` |
 | `Notes` & `Challenge Arena` | `POST /notes/upload`, `GET /notes/{learner_id}`, `DELETE /notes/{learner_id}/{note_id}`, `GET /chapters`, `POST /session/verify` | S3 lecture notes, chapter `presets`, and custom counterexample `trace` / `actual_text` / `expected_text` |
 | `Progress` & `Achievements` / Reset | `GET /learner/{learner_id}/progress`, `POST /learner/{learner_id}/reset` | `current_mastery`, `mastery_delta`, `active_blind_spots`, `pushback_outcomes`, `recent_dreams`, one-click reset |
 

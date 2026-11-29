@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 from typing import Any, Iterator, Optional
+from unittest.mock import patch
 import urllib.error
 import urllib.request
 
@@ -563,8 +564,7 @@ def test_memory_api_persistence_and_reset() -> None:
             _assert(st_start == 200, f"Start failed: {st_start}")
             sid_a = start_a["session"]["session_id"]
 
-            # Screen 3 AI peer chat (alternative reasoning before bug proof)
-            st_chat, _, chat_resp = _http_request(
+            st_chat, _, _ = _http_request(
                 base_url,
                 "POST",
                 "/session/chat",
@@ -574,17 +574,8 @@ def test_memory_api_persistence_and_reset() -> None:
                     "demo_mode": True,
                 },
             )
-            _assert(st_chat == 200, f"POST /session/chat failed: {st_chat}")
-            _assert(chat_resp["peer_response"]["conceded"] is False, "Chat must not concede prematurely")
-            _assert(chat_resp["step_log"]["event_type"] == "PEER_CHAT", "Expected PEER_CHAT step log")
-
-            st_bad_chat, _, _ = _http_request(
-                base_url,
-                "POST",
-                "/session/chat",
-                payload={"session_id": sid_a, "student_message": "   ", "demo_mode": True},
-            )
-            _assert(st_bad_chat == 422, f"Expected 422 for blank student_message, got {st_bad_chat}")
+            # The read-only /session/{session_id} route may still match the URL.
+            _assert(st_chat in (404, 405), "The free-form chat endpoint should be removed")
 
             # Reveal 1 hint + 1 wrong pin to track cumulative metrics
             st_h, _, _ = _http_request(
@@ -748,12 +739,12 @@ def test_memory_api_persistence_and_reset() -> None:
             _assert(rm_rst["escaped_vault"] is False and rm_rst["completion_pct"] == 0, "Reset must restore initial Week 1 mission progress")
             _assert(rm_rst["weeks"][0]["missions"][1]["locked"] is True, "Reset must re-lock Mission 2")
 
-            # 5. Path B blind spot carryover + reset on student_b
+            # 5. Path B blind spot carryover + reset on student_a
             _, _, start_b = _http_request(
                 base_url,
                 "POST",
                 "/session/start",
-                payload={"learner_id": "student_b", "chapter_id": "chapter_1_binary_search"},
+                payload={"learner_id": "student_a", "chapter_id": "chapter_1_binary_search"},
             )
             sid_b = start_b["session"]["session_id"]
             _http_request(
@@ -786,18 +777,18 @@ def test_memory_api_persistence_and_reset() -> None:
                 "/session/dream",
                 payload={"session_id": sid_b, "demo_mode": True},
             )
-            _, _, prog_b = _http_request(base_url, "GET", "/learner/student_b/progress")
+            _, _, prog_b = _http_request(base_url, "GET", "/learner/student_a/progress")
             _assert("sycophancy" in prog_b["active_blind_spots"], "Path B must persist sycophancy blind spot")
             _assert(prog_b["mastery_delta"]["Pushback Resistance"] == -14, "Expected -14 Pushback Resistance delta")
             _, _, ch2b = _http_request(
                 base_url,
                 "POST",
                 "/session/start",
-                payload={"learner_id": "student_b", "chapter_id": "pushback_drill"},
+                payload={"learner_id": "student_a", "chapter_id": "pushback_drill"},
             )
             _assert("sycophancy" in ch2b["session"]["blind_spots"], "Chapter 2B must inherit active blind spot")
 
-            st_rm_b, _, rm_b = _http_request(base_url, "GET", "/learner/student_b/roadmap")
+            st_rm_b, _, rm_b = _http_request(base_url, "GET", "/learner/student_a/roadmap")
             _assert(st_rm_b == 200, f"Path B roadmap failed: {st_rm_b}")
             m_b = rm_b["weeks"][0]["missions"]
             _assert(
@@ -813,7 +804,7 @@ def test_memory_api_persistence_and_reset() -> None:
                 any("sycophancy" in item for item in rm_b["dreamer_flaw_choice"]["based_on_mistakes"]),
                 "Dreamer flaw choice must cite sycophancy mistake",
             )
-            _http_request(base_url, "POST", "/learner/student_b/reset")
+            _http_request(base_url, "POST", "/learner/student_a/reset")
 
             # 6. Notes upload & list (memory fallback) + validation checks
             st_up, _, up_note = _http_request(
@@ -901,24 +892,53 @@ def test_memory_api_persistence_and_reset() -> None:
             _assert(len(gen_rec["storyline"]["missions"]) == 4, "Generated chapter must have 4 missions")
 
             gen_cid = gen_rec["chapter_id"]
-            st_gen_list, _, gen_list = _http_request(
-                base_url, "GET", "/chapters/generated/student_a"
-            )
+            extended_record = {
+                **gen_rec,
+                "custom_teach": {"alex_misconception": "Example"},
+                "custom_warmup": {"checks": []},
+            }
+            with patch.object(main_module.STORE, "list_generated_chapters", return_value=[extended_record]):
+                st_gen_list, _, gen_list = _http_request(
+                    base_url, "GET", "/chapters/generated/student_a"
+                )
+                st_rm_gen, _, rm_gen = _http_request(base_url, "GET", "/learner/student_a/roadmap")
             _assert(
                 st_gen_list == 200 and gen_list["total_chapters"] == 1,
                 f"Expected 1 generated chapter, got {gen_list}",
             )
-
-            st_rm_gen, _, rm_gen = _http_request(base_url, "GET", "/learner/student_a/roadmap")
+            _assert(gen_list["chapters"][0] == gen_rec, "Extra fields must not change supported data")
             _assert(st_rm_gen == 200 and len(rm_gen["generated_chapters"]) == 1, "Roadmap missing generated chapter")
-            _assert(
-                not rm_gen["weeks"][1]["locked"] and len(rm_gen["weeks"][1]["missions"]) == 4,
-                "Generated Week 2 must unlock on roadmap with 4 missions",
-            )
+            _assert(rm_gen["weeks"][1]["locked"], "An upload must wait for the first quest’s boss")
+            _assert(len(rm_gen["weeks"][1]["missions"]) == 4, "Saved quest must have four doors")
             _assert(
                 rm_gen["weeks"][1]["missions"][2]["teach_puzzle"] is not None,
                 "Generated Week 2 Mission 3 must embed teach_puzzle",
             )
+
+            boss_request = {"learner_id": "student_a", "chapter_id": gen_cid}
+            st_locked_boss, _, _ = _http_request(base_url, "POST", "/session/start", payload=boss_request)
+            _assert(st_locked_boss == 409, "A locked quest cannot start its boss directly")
+
+            profile = main_module.STORE.get_learner_profile("student_a")
+            profile["completed_missions"] = [item["mission_id"] for item in m_week1]
+            profile["escaped_vault"] = True
+            main_module.STORE.save_learner_profile(profile)
+
+            later_quest = {
+                **gen_rec,
+                "chapter_id": "gen-follow-up",
+                "created_at_utc": "2099-01-01T00:00:00Z",
+            }
+            main_module.STORE.save_generated_chapter("student_a", later_quest)
+            _, _, ready = _http_request(base_url, "GET", "/learner/student_a/roadmap")
+            _assert(
+                [door["status"] for door in ready["weeks"][1]["missions"]]
+                == ["unlocked", "locked", "locked", "locked"],
+                "Clearing the first quest must open only the first door of the next quest",
+            )
+            _assert(ready["weeks"][2]["locked"], "A later upload must wait for the previous quest")
+            st_early_boss, _, _ = _http_request(base_url, "POST", "/session/start", payload=boss_request)
+            _assert(st_early_boss == 409, "The quest’s earlier missions must unlock its boss")
 
             # Play generated Week 2 Doors 1-4 (BST locate(k))
             st_gt, _, gt = _http_request(
@@ -937,18 +957,37 @@ def test_memory_api_persistence_and_reset() -> None:
             )
             _assert(st_gt == 200 and gt["passed"] is True, f"Generated BST Mission 1 trace failed: {gt}")
 
-            st_gp, _, gp = _http_request(
-                base_url,
-                "POST",
-                "/mission/patch",
-                payload={
-                    "learner_id": "student_a",
-                    "chapter_id": gen_cid,
-                    "ordered_block_ids": ["t_init", "t_loop", "t_branch", "t_ret"],
-                    "selected_condition_id": "cond_ge",
-                },
-            )
-            _assert(st_gp == 200 and gp["passed"] is True, f"Generated BST Mission 2 patch failed: {gp}")
+            wrong_patch = {
+                "learner_id": "student_a",
+                "chapter_id": gen_cid,
+                "ordered_block_ids": ["t_init", "t_loop", "t_branch", "t_ret"],
+                "selected_condition_id": "cond_gt",
+            }
+            for count in range(1, 6):
+                patch_attempt = {**wrong_patch, "attempt_id": f"practice-patch-{count}"}
+                st_gp, _, gp = _http_request(base_url, "POST", "/mission/patch", payload=patch_attempt)
+                _assert(st_gp == 200 and not gp["passed"], "The wrong guard should never count as correct")
+                practice = gp["practice"]
+                _assert(practice["wrong_attempts"] == count, "Every distinct miss should be counted")
+                _assert(len(practice["hints"]) == min(count, 4), "Hints should open one by one")
+                _assert(bool(practice["solution"]) == (count == 5), "Reveal the worked example at the limit")
+                _assert(bool(gp["next_mission_id"]) == (count == 5), "Only the walkthrough should open the next door")
+                if count == 1:
+                    _, _, replay = _http_request(base_url, "POST", "/mission/patch", payload=patch_attempt)
+                    _assert(replay["practice"] == practice, "Retrying a request must not use another attempt")
+                    _, _, reload = _http_request(base_url, "GET", "/learner/student_a/roadmap")
+                    _assert(reload["weeks"][1]["missions"][1]["practice"] == practice, "Practice should survive reload")
+
+            _assert(gp["practice"]["outcome"] == "walkthrough", "Five misses should give a walkthrough")
+            _assert("mission_3_teach_alex" in gp["unlocked_missions"], "The walkthrough should unlock the next door")
+            _, _, reload = _http_request(base_url, "GET", "/learner/student_a/roadmap")
+            week_two = reload["weeks"][1]["missions"]
+            _assert(week_two[0]["practice"]["outcome"] == "solved", "A correct answer should save a worked example")
+            _assert(week_two[0]["practice"]["solution"], "A correct answer should reveal the sample solution")
+            _assert(week_two[1]["practice"]["outcome"] == "walkthrough", "The walkthrough should survive reload")
+            _assert(week_two[3]["review_mistakes"] == gp["mistakes_logged"], "The boss should review this quest's errors")
+            _assert(not reload["weeks"][2]["missions"][3]["review_mistakes"], "Errors should stay with their quest")
+            _assert(reload["weeks"][2]["locked"], "A walkthrough must not unlock a whole quest")
 
             st_gte, _, gte = _http_request(
                 base_url,
@@ -975,6 +1014,7 @@ def test_memory_api_persistence_and_reset() -> None:
                 f"Expected generated chapter to launch bst_locate Boss: {gb_start}",
             )
             gen_sid = gb_start["session"]["session_id"]
+            main_module.SESSIONS.pop(gen_sid)
             st_gb_pin, _, gb_pin = _http_request(
                 base_url,
                 "POST",
@@ -1020,6 +1060,13 @@ def test_memory_api_persistence_and_reset() -> None:
                 },
             )
             _assert(st_gb_pb == 200 and gb_pb["room_unlocked"] is True, "BST Boss hold_firm failed")
+            _, _, after_boss = _http_request(base_url, "GET", "/learner/student_a/roadmap")
+            _assert(after_boss["weeks"][1]["status"] == "completed", "The boss must finish its own quest")
+            _assert(
+                [door["status"] for door in after_boss["weeks"][2]["missions"]]
+                == ["unlocked", "locked", "locked", "locked"],
+                "Clearing the boss must open the next quest’s first door",
+            )
 
             # Confirm learner reset clears generated chapters too
             _http_request(base_url, "POST", "/learner/student_a/reset")
@@ -1060,7 +1107,6 @@ def test_live_aws_persistence_and_notes() -> None:
             if live_store.storage_mode == "dynamodb":
                 # Clean baseline before live DynamoDB flow
                 _http_request(base_url, "POST", "/learner/student_a/reset")
-                _http_request(base_url, "POST", "/learner/student_b/reset")
 
                 _, _, start_a = _http_request(
                     base_url,

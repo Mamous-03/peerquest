@@ -62,7 +62,7 @@ Write a concrete 120–180 word walkthrough set at 10:00 PM before an `IN0007` e
 - **Inclusion guardrail (Scaffold Hint Ladder):** A three-step progressive Hint Ladder (`Narrow Lines` -> `Failing Test Hint` -> `Concept Card`) prevents anxious or stuck students from hitting a dead end without leaking the solution immediately.
 - **Hallucination / false-concession risk:** Mitigated by strict `Pydantic v2` schema validation (`PeerResponseSchema`, `DreamBlueprintSchema`) and deterministic code guardrails in `backend/verifier.py`.
 - **Latency / API outage risk:** Automatic retry plus deterministic Demo Fallback in `backend/bedrock_client.py` guarantees live classroom or stage demos remain responsive.
-- **Privacy & scope risk:** Sessions use synthetic demo profiles (`student_a`, `student_b`) with no personal student data stored in `backend/.env` or logs.
+- **Privacy & scope risk:** Sessions use the synthetic Maya demo profile (`student_a`) with no personal student data stored in `backend/.env` or logs.
 
 ---
 

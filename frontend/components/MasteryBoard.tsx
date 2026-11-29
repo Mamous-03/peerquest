@@ -10,7 +10,7 @@ export function MasteryBoard() {
       <div className="grid-2 align-start">
         <section className="card stack">
           <h2>Learning parameters</h2>
-          <p className="muted">These start at different levels for Maya and Jonas. Only a real attempt moves them.</p>
+          <p className="muted">These levels change as you practice.</p>
           {entries.map(([name, value]) => (
             <div key={name}>
               <div className="spread">

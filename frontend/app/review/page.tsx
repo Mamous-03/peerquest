@@ -127,7 +127,7 @@ function ReviewBody() {
         </div>
       </section>
       <p className="muted">
-        Maya’s demo profile starts careful on edges. Jonas’s starts quick, and more likely to agree when a peer sounds sure. The next room follows the reply you chose.
+        The next room follows the reply you chose.
       </p>
     </div>
   );
