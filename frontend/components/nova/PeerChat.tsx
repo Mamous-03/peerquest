@@ -12,12 +12,6 @@ type LiveChatItem = {
   meta?: string;
 };
 
-const QUICK_PROMPTS = [
-  "Does your loop still check the last item when left == right?",
-  "What happens when the smallest number needs to move to index 0?",
-  "What invariant guarantees your search never skips the exact key?",
-];
-
 export function PeerChat() {
   const { learnerId, chaptersData, roadmap, backendOnline } = usePeerQuest();
 
@@ -55,14 +49,13 @@ export function PeerChat() {
   }, [chaptersData, roadmap]);
 
   const [selectedChapterId, setSelectedChapterId] = useState<string>("chapter_1_binary_search");
+  const [draftChapterId, setDraftChapterId] = useState<string>("chapter_1_binary_search");
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<LiveChatItem[]>([]);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
-  const [guardrailNote, setGuardrailNote] = useState(
-    "Guardrail active: Alex defends his draft until you prove a counterexample in the Boss Desk.",
-  );
+  const [guardrailNote, setGuardrailNote] = useState("Alex answers only after a proof.");
 
   useEffect(() => {
     if (!backendOnline) return;
@@ -128,19 +121,19 @@ export function PeerChat() {
   return (
     <div className="peer-shell">
       <aside className="panel peer-side">
-        <p className="eyebrow">Live AI Study Partner · Guardrails Active</p>
-        <h2>Alex Workspace</h2>
-        <p className="muted">
-          Discuss algorithm invariants directly with Amazon Nova Lite. Alex will not give away answers or concede without Python proof.
-        </p>
+        <p className="eyebrow">Study partner</p>
+        <h2>Alex</h2>
+        <p className="muted">Ask about the chapter. Alex will not hand you the answer.</p>
 
-        <div className="upload-field">
-          <label htmlFor="chat-chapter">Topic Context</label>
+        <div className="topic-row">
+          <label className="sr-only" htmlFor="chat-chapter">
+            Topic
+          </label>
           <select
             id="chat-chapter"
-            className="boss-select"
-            value={selectedChapterId}
-            onChange={(e) => setSelectedChapterId(e.target.value)}
+            className="boss-select topic-select"
+            value={draftChapterId}
+            onChange={(e) => setDraftChapterId(e.target.value)}
           >
             {availableChapters.map((ch) => (
               <option key={ch.chapter_id} value={ch.chapter_id}>
@@ -148,28 +141,30 @@ export function PeerChat() {
               </option>
             ))}
           </select>
+          <button type="button" className="primary topic-apply" onClick={() => setSelectedChapterId(draftChapterId)}>
+            Use
+          </button>
         </div>
 
-        <div className="panel" style={{ background: "#110f1f" }}>
-          <p className="eyebrow">Code Guardrail</p>
-          <p style={{ marginTop: 4, fontSize: "0.84rem" }}>{guardrailNote}</p>
-        </div>
+        <p className="muted guard-note">{guardrailNote}</p>
 
-        <Link className="primary wide" href={`/desk/${selectedChapterId}`}>
-          Open Code Verifier Desk -&gt;
-        </Link>
-        <Link className="ghost wide" href="/quest" style={{ display: "grid", placeItems: "center" }}>
-          Back to 4-Door Missions
-        </Link>
+        <div className="peer-actions">
+          <Link className="primary peer-action is-main" href={`/desk/${selectedChapterId}`}>
+            Open desk
+          </Link>
+          <Link className="ghost peer-action is-sub" href="/quest">
+            Back to missions
+          </Link>
+        </div>
       </aside>
 
       <section className="panel peer-main">
         <div className="spread" style={{ marginBottom: 12 }}>
           <div>
-            <h2>Chat with Alex</h2>
-            <small className="muted">Session: {sessionId ?? "Connecting..."}</small>
+            <h2>Chat</h2>
+            <small className="muted">{sessionId ? "Connected" : "Connecting"}</small>
           </div>
-          <span className="tag-chip is-green">Live Bedrock / OpenRouter</span>
+          <span className="tag-chip is-green">Live</span>
         </div>
 
         {chatError ? <p className="tag-chip is-red">{chatError}</p> : null}
@@ -187,25 +182,11 @@ export function PeerChat() {
           ))}
         </div>
 
-        <div className="chips">
-          {QUICK_PROMPTS.map((chip) => (
-            <button
-              key={chip}
-              type="button"
-              className="chip-btn"
-              disabled={!sessionId || sending}
-              onClick={() => void handleSend(chip)}
-            >
-              {chip}
-            </button>
-          ))}
-        </div>
-
         <form className="composer" onSubmit={onSubmit}>
           <textarea
             rows={1}
             value={draft}
-            placeholder="Question Alex about a loop condition, edge case, or invariant..."
+            placeholder="Ask Alex"
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {

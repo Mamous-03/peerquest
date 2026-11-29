@@ -3,6 +3,8 @@
 import json
 import logging
 from pathlib import Path
+
+from backend.config import LLM_TEMPERATURE
 from typing import Any, Callable, Optional, TypeVar
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -112,7 +114,7 @@ def _openrouter_text(
                 "model": model_id,
                 "messages": [{"role": "system", "content": system_prompt}, *messages],
                 "max_tokens": max_tokens,
-                "temperature": 0.2,
+                "temperature": LLM_TEMPERATURE,
             }
         ).encode("utf-8"),
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
@@ -238,7 +240,7 @@ class PeerQuestBedrockClient:
                         ],
                         inferenceConfig={
                             "maxTokens": max_tokens,
-                            "temperature": 0.2,
+                            "temperature": LLM_TEMPERATURE,
                         },
                     )
                     raw_text = extract_text(response)
