@@ -2179,12 +2179,12 @@ def submit_trace_mission(req: TraceMissionRequest) -> TraceMissionResponse:
     canonical_id = profile["learner_id"]
     learner_profile = _get_or_init_learner_profile(profile, persist_if_missing=True)
     _ensure_mission_fields(learner_profile)
-    try:
-        guard_door(learner_profile, "trace")
-    except MissionSequenceError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-
     chapter, quest_id = _resolve_practice_chapter(learner_profile, req.chapter_id, QUEST_MISSIONS[0])
+    if quest_id is None:
+        try:
+            guard_door(learner_profile, "trace")
+        except MissionSequenceError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
     algorithm = chapter["algorithm"] if chapter else "binary_search"
 
     try:
@@ -2235,12 +2235,12 @@ def submit_patch_mission(req: PatchMissionRequest) -> PatchMissionResponse:
     canonical_id = profile["learner_id"]
     learner_profile = _get_or_init_learner_profile(profile, persist_if_missing=True)
     _ensure_mission_fields(learner_profile)
-    try:
-        guard_door(learner_profile, "patch")
-    except MissionSequenceError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-
     chapter, quest_id = _resolve_practice_chapter(learner_profile, req.chapter_id, QUEST_MISSIONS[1])
+    if quest_id is None:
+        try:
+            guard_door(learner_profile, "patch")
+        except MissionSequenceError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
     algorithm = chapter["algorithm"] if chapter else "binary_search"
 
     passed, order_correct, condition_correct, test_results, mistakes = (
@@ -2290,12 +2290,12 @@ def submit_teach_mission(req: TeachMissionRequest) -> TeachMissionResponse:
     canonical_id = profile["learner_id"]
     learner_profile = _get_or_init_learner_profile(profile, persist_if_missing=True)
     _ensure_mission_fields(learner_profile)
-    try:
-        guard_door(learner_profile, "teach")
-    except MissionSequenceError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-
     chapter, quest_id = _resolve_practice_chapter(learner_profile, req.chapter_id, QUEST_MISSIONS[2])
+    if quest_id is None:
+        try:
+            guard_door(learner_profile, "teach")
+        except MissionSequenceError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
     algorithm = chapter["algorithm"] if chapter else "binary_search"
     puzzle = build_teach_puzzle(mission_id=req.mission_id, algorithm=algorithm)
 
