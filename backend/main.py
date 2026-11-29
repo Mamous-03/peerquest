@@ -67,15 +67,22 @@ from backend.schemas import (
     VerifyResponse,
     WeaknessSignalsSchema,
 )
+from backend.dreamer import choose_boss_flaw
+from backend.services.mission_service import MissionSequenceError, guard_door
+from backend.state_machine import (
+    clamp_monster_distance as _clamp_monster_distance,
+    ensure_mission_fields as _ensure_mission_fields,
+    mark_mission_completed as _mark_mission_completed,
+    mark_mission_unlocked as _mark_mission_unlocked,
+    record_mission_mistake as _record_mission_mistake,
+)
 from backend.storage import ENV_PATH, PeerQuestStore, utc_now_iso
+from backend.tools.verification_tools import verify_code_patch, verify_counterexample as grade_teach_mission, verify_trace
 from backend.verifier import (
     build_patch_puzzle,
     build_teach_puzzle,
     build_trace_puzzle,
     can_peer_concede,
-    grade_patch_mission,
-    grade_teach_mission,
-    grade_trace_mission,
     patch_practice_guide,
     teach_practice_guide,
     trace_practice_guide,
@@ -153,6 +160,8 @@ def _build_cors_origins() -> list[str]:
     origins = [
         "http://localhost:3000",
         "http://127.0.0.1:3000",
+        "http://localhost:3001",
+        "http://127.0.0.1:3001",
         "http://localhost:5173",
         "http://127.0.0.1:5173",
     ]
@@ -450,22 +459,6 @@ def _persist_session(record: SessionRecord) -> None:
     )
 
 
-def _clamp_monster_distance(value: int) -> int:
-    """Keep monster distance within [10, 100] unless the vault is fully escaped."""
-    return max(10, min(100, int(value)))
-
-
-def _ensure_mission_fields(learner_profile: dict[str, Any]) -> None:
-    """Backfill 4-mission MVP progress fields on persisted learner profiles."""
-    learner_profile.setdefault("monster_distance", 65)
-    if not learner_profile.get("unlocked_missions"):
-        learner_profile["unlocked_missions"] = ["mission_1_trace"]
-    learner_profile.setdefault("completed_missions", [])
-    learner_profile.setdefault("mission_mistakes", [])
-    learner_profile.setdefault("escaped_vault", False)
-    learner_profile.setdefault("boss_chapter_id", None)
-
-
 def _resolve_chapter_optional(
     chapter_key: str, learner_id: Optional[str] = None
 ) -> Optional[dict[str, Any]]:
@@ -589,39 +582,6 @@ def _choose_boss_chapter_for_learner(
     )
 
 
-def _record_mission_mistake(
-    learner_profile: dict[str, Any], message: str, distance_delta: int
-) -> None:
-    """Append a cross-mission mistake note and adjust monster distance."""
-    _ensure_mission_fields(learner_profile)
-    mistakes = list(learner_profile.get("mission_mistakes") or [])
-    clean = message.strip()[:220]
-    if clean and clean not in mistakes:
-        mistakes.append(clean)
-    learner_profile["mission_mistakes"] = mistakes[-20:]
-    learner_profile["monster_distance"] = _clamp_monster_distance(
-        int(learner_profile.get("monster_distance", 65)) + distance_delta
-    )
-
-
-def _mark_mission_unlocked(learner_profile: dict[str, Any], mission_id: str) -> None:
-    """Unlock one mission ID on the learner profile."""
-    _ensure_mission_fields(learner_profile)
-    unlocked = list(learner_profile["unlocked_missions"])
-    if mission_id not in unlocked:
-        unlocked.append(mission_id)
-    learner_profile["unlocked_missions"] = unlocked
-
-
-def _mark_mission_completed(learner_profile: dict[str, Any], mission_id: str) -> None:
-    """Mark one mission ID completed and ensure it stays unlocked."""
-    _mark_mission_unlocked(learner_profile, mission_id)
-    completed = list(learner_profile["completed_missions"])
-    if mission_id not in completed:
-        completed.append(mission_id)
-    learner_profile["completed_missions"] = completed
-
-
 def _completed_quest_missions(profile: dict[str, Any], quest_id: Optional[str]) -> list[str]:
     if quest_id is None:
         return list(profile.get("completed_missions") or [])
@@ -656,7 +616,9 @@ def _generated_mission_context(
         if quest.chapter_id == chapter_id:
             completed = _completed_quest_missions(profile, chapter_id)
             if not prior_cleared or not set(prior_missions).issubset(completed):
-                raise HTTPException(status_code=409, detail="Clear the previous door to continue this quest.")
+                raise HTTPException(
+                    status_code=409, detail="Clear the previous door to continue this quest."
+                )
             return quest
         prior_cleared = prior_cleared and _quest_is_cleared(profile, quest.chapter_id)
 
@@ -701,7 +663,6 @@ def _finish_practice_attempt(
     mission_id, next_mission_id = QUEST_MISSIONS[mission_index:mission_index + 2]
     available_hints, sample_solution = guide
 
-    # Grade outside the lock; read the current count again before saving a submission.
     with PRACTICE_SAVE_LOCK:
         learner = _get_or_init_learner_profile(profile)
         _ensure_mission_fields(learner)
@@ -717,13 +678,14 @@ def _finish_practice_attempt(
             return learner, practice, flaw_choice
 
         if mission_id in _completed_quest_missions(learner, quest_id):
-            # Older completed profiles have no saved practice details.
             if not passed:
                 return learner, practice, None
             practice.outcome = "solved"
         elif passed:
             practice.outcome = "solved"
-            learner["monster_distance"] = _clamp_monster_distance(int(learner["monster_distance"]) + 15)
+            learner["monster_distance"] = _clamp_monster_distance(
+                int(learner["monster_distance"]) + 15
+            )
         else:
             practice.wrong_attempts += 1
             practice.hints = available_hints[:practice.wrong_attempts]
@@ -735,7 +697,9 @@ def _finish_practice_attempt(
                 learner.setdefault("generated_quest_mistakes", {})[quest_id] = list(
                     dict.fromkeys([*remembered, *mistakes])
                 )[-20:]
-            learner["monster_distance"] = _clamp_monster_distance(int(learner["monster_distance"]) - 10)
+            learner["monster_distance"] = _clamp_monster_distance(
+                int(learner["monster_distance"]) - 10
+            )
             if practice.wrong_attempts == PRACTICE_ATTEMPT_LIMIT:
                 practice.outcome = "walkthrough"
 
@@ -872,6 +836,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_build_cors_origins(),
+    allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -2212,7 +2177,12 @@ def submit_trace_mission(req: TraceMissionRequest) -> TraceMissionResponse:
     """Deterministically grade Mission 1 (Trace Lock) without calling any LLM."""
     profile = _resolve_profile(req.learner_id)
     canonical_id = profile["learner_id"]
-    learner_profile = _get_or_init_learner_profile(profile)
+    learner_profile = _get_or_init_learner_profile(profile, persist_if_missing=True)
+    _ensure_mission_fields(learner_profile)
+    try:
+        guard_door(learner_profile, "trace")
+    except MissionSequenceError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     chapter, quest_id = _resolve_practice_chapter(learner_profile, req.chapter_id, QUEST_MISSIONS[0])
     algorithm = chapter["algorithm"] if chapter else "binary_search"
@@ -2227,7 +2197,7 @@ def submit_trace_mission(req: TraceMissionRequest) -> TraceMissionResponse:
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    passed, correct_count, total_steps, step_results, mistakes = grade_trace_mission(
+    passed, correct_count, total_steps, step_results, mistakes = verify_trace(
         puzzle.array, puzzle.target, req.steps, algorithm=algorithm
     )
 
@@ -2263,13 +2233,18 @@ def submit_patch_mission(req: PatchMissionRequest) -> PatchMissionResponse:
     """Deterministically grade Mission 2 (Bridge Patch) across real Python test cases."""
     profile = _resolve_profile(req.learner_id)
     canonical_id = profile["learner_id"]
-    learner_profile = _get_or_init_learner_profile(profile)
+    learner_profile = _get_or_init_learner_profile(profile, persist_if_missing=True)
+    _ensure_mission_fields(learner_profile)
+    try:
+        guard_door(learner_profile, "patch")
+    except MissionSequenceError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     chapter, quest_id = _resolve_practice_chapter(learner_profile, req.chapter_id, QUEST_MISSIONS[1])
     algorithm = chapter["algorithm"] if chapter else "binary_search"
 
     passed, order_correct, condition_correct, test_results, mistakes = (
-        grade_patch_mission(
+        verify_code_patch(
             req.ordered_block_ids, req.selected_condition_id, algorithm=algorithm
         )
     )
@@ -2313,7 +2288,12 @@ def submit_teach_mission(req: TeachMissionRequest) -> TeachMissionResponse:
 
     profile = _resolve_profile(req.learner_id)
     canonical_id = profile["learner_id"]
-    learner_profile = _get_or_init_learner_profile(profile)
+    learner_profile = _get_or_init_learner_profile(profile, persist_if_missing=True)
+    _ensure_mission_fields(learner_profile)
+    try:
+        guard_door(learner_profile, "teach")
+    except MissionSequenceError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     chapter, quest_id = _resolve_practice_chapter(learner_profile, req.chapter_id, QUEST_MISSIONS[2])
     algorithm = chapter["algorithm"] if chapter else "binary_search"
@@ -2482,3 +2462,34 @@ def list_generated_chapters(learner_id: str) -> GeneratedChaptersListResponse:
         total_chapters=len(items),
         chapters=items,
     )
+
+
+# Names the frontend does not call. They run the same handlers as the live routes.
+app.add_api_route(
+    "/mission/teach-alex",
+    submit_teach_mission,
+    methods=["POST"],
+    response_model=TeachMissionResponse,
+    tags=["Missions"],
+)
+app.add_api_route(
+    "/progress/{learner_id}",
+    get_learner_progress,
+    methods=["GET"],
+    response_model=LearnerProgressResponse,
+    tags=["Progress"],
+)
+app.add_api_route(
+    "/reset/{learner_id}",
+    reset_learner_progress,
+    methods=["POST"],
+    response_model=ResetLearnerResponse,
+    tags=["Progress"],
+)
+app.add_api_route(
+    "/dreamer/generate",
+    run_dream_consolidation,
+    methods=["POST"],
+    response_model=DreamResponse,
+    tags=["Dreamer"],
+)

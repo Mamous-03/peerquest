@@ -8,8 +8,8 @@ import re
 
 from pypdf import PdfReader
 
-MAX_UPLOAD_BYTES = 10 * 1024 * 1024
-MAX_PDF_PAGES = 120
+from backend.config import MAX_PDF_PAGES, MAX_UPLOAD_BYTES
+
 ALLOWED_EXTENSIONS = {".pdf", ".txt", ".md"}
 
 _UMLAUT_MAP = {
@@ -131,6 +131,46 @@ def _extract_headings(text: str) -> list[str]:
     return headings
 
 
+def _pymupdf_pages(raw_bytes: bytes) -> list[str] | None:
+    """Extract page text with PyMuPDF. Return None when the library or file cannot be read."""
+    try:
+        import fitz
+    except ImportError:
+        return None
+    try:
+        document = fitz.open(stream=raw_bytes, filetype="pdf")
+    except Exception:
+        return None
+    pages: list[str] = []
+    try:
+        for index, page in enumerate(document):
+            if index >= MAX_PDF_PAGES:
+                break
+            pages.append((page.get_text("text") or "").strip())
+    finally:
+        document.close()
+    return pages
+
+
+def _pypdf_pages(raw_bytes: bytes) -> list[str] | None:
+    """Extract page text with pypdf when PyMuPDF returns nothing useful."""
+    try:
+        reader = PdfReader(BytesIO(raw_bytes))
+    except Exception:
+        return None
+    return [(page.extract_text() or "").strip() for page in reader.pages[:MAX_PDF_PAGES]]
+
+
+def _choose_pdf_pages(raw_bytes: bytes) -> tuple[list[str], bool]:
+    """Prefer the extraction with more text. An empty result means the PDF needs OCR."""
+    candidates = [pages for pages in (_pymupdf_pages(raw_bytes), _pypdf_pages(raw_bytes)) if pages is not None]
+    if not candidates:
+        raise ValueError("The PDF could not be opened. Upload a valid .pdf, .txt, or .md file.")
+    best = max(candidates, key=lambda pages: sum(len(part) for part in pages))
+    has_text = any(part.strip() for part in best)
+    return best, not has_text
+
+
 def extract_document_text(filename: str, raw_bytes: bytes) -> ParsedDocument:
     """Parse an uploaded .pdf, .txt, or .md file without calling any LLM."""
     safe_name = Path(filename or "upload.txt").name
@@ -145,10 +185,12 @@ def extract_document_text(filename: str, raw_bytes: bytes) -> ParsedDocument:
         )
 
     if ext == ".pdf":
-        reader = PdfReader(BytesIO(raw_bytes))
-        pages = reader.pages[:MAX_PDF_PAGES]
-        page_texts = [(page.extract_text() or "").strip() for page in pages]
-        page_count = max(1, len(pages))
+        page_texts, needs_ocr = _choose_pdf_pages(raw_bytes)
+        if needs_ocr:
+            raise ValueError(
+                f"File '{safe_name}' has pages but no extractable text. OCR is required for this scanned or image-only PDF."
+            )
+        page_count = max(1, len(page_texts))
         combined = "\n\n".join(part for part in page_texts if part)
     else:
         combined = raw_bytes.decode("utf-8", errors="replace").strip()
